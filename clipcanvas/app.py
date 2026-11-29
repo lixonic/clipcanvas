@@ -23,7 +23,7 @@ from gi.repository import Gtk, Gdk, GdkPixbuf, GLib, Pango, PangoCairo
 import cairo
 
 from . import watermark
-from . import model, engine, storage, track_layout, audio_effects, workflow, transitions, visuals, color_grading
+from . import model, engine, preview_cache, storage, track_layout, audio_effects, workflow, transitions, visuals, color_grading
 from .preferences import Preferences
 from . import __version__
 from .player import VideoCanvas
@@ -931,6 +931,11 @@ class ClipCanvasWindow(Gtk.Window):
         self.project=model.new_project();self.project_path=None;self.saved=json.dumps(self.project,sort_keys=True)
         self.selected=None;self.selection=set();self.history=[];self.future=[];self.thumbs={};self.waves={};self.playhead=0.;self.preview_key=None
         self.preferences=Preferences(preferences_dir or (Path(recovery_dir)/'preferences' if recovery_dir else None))
+        self._auto_proxy=bool(self.preferences.get('auto_proxy',True))
+        saved_quality=self.preferences.get('preview_quality',None)
+        self._initial_preview_quality=str(saved_quality) if str(saved_quality) in ('auto','0','1280','640') else 'auto'
+        self._proxy_snapshot=None;self._proxy_ui_generation=-1;self._asset_badges={}
+        self.proxy_manager=preview_cache.ProxyManager(on_change=self._on_proxy_change,enabled=self._auto_proxy)
         self.workspace_mode = 'standard'
         self._expanded_view = None
         self._workspace_restore_id = 0
@@ -940,6 +945,7 @@ class ClipCanvasWindow(Gtk.Window):
         self.frame_pool=ThreadPoolExecutor(max_workers=1)
         from .scrubber import ScrubSession
         self.scrub_session=ScrubSession()
+        self.scrub_session.auto_proxy=self._auto_proxy
         self._drag_scrubbing=False;self._scrub_settling=False;self._scrub_resume=False;self._position_target=None
         self._drag_frame_busy=False;self._drag_frame_cancel=None;self._drag_frame_pending=None;self._drag_frame_serial=0
         self.closed=False;self.busy=False;self.cancel_event=None;self.name_lock=False
@@ -995,6 +1001,14 @@ class ClipCanvasWindow(Gtk.Window):
             workspace_menu.append(item)
             self.workspace_items[mode] = item
             group = item
+        menu.append(Gtk.SeparatorMenuItem())
+        self.auto_proxy_item = Gtk.CheckMenuItem(label='Auto-optimize 4K & 60 fps media')
+        self.auto_proxy_item.set_active(self._auto_proxy)
+        self.auto_proxy_item.connect('toggled', self.toggle_auto_proxy)
+        menu.append(self.auto_proxy_item)
+        self.manage_proxy_cache_item = Gtk.MenuItem(label='Manage proxy cache…')
+        self.manage_proxy_cache_item.connect('activate', lambda _: self.manage_proxy_cache())
+        menu.append(self.manage_proxy_cache_item)
         menu.show_all();project_menu=Gtk.MenuButton();project_menu.set_image(ui_theme.icon('open-menu-symbolic'))
         project_menu.set_tooltip_text('Project menu');project_menu.set_popup(menu)
         self.header.pack_end(project_menu)
@@ -1002,6 +1016,35 @@ class ClipCanvasWindow(Gtk.Window):
         self.header.pack_end(self.export_button)
         self.preview_button=ui_theme.icon_button('media-playback-start-symbolic',self.preview,'Play your video immediately',label='Preview')
         self.header.pack_end(self.preview_button)
+        self.proxy_pill=Gtk.MenuButton()
+        self.proxy_pill.get_style_context().add_class('proxy-pill')
+        self.proxy_pill.set_no_show_all(True)
+        self.proxy_pill_label=label('Optimizing media…','small')
+        self.proxy_pill.add(self.proxy_pill_label)
+        self.proxy_pill.set_tooltip_text('Background editing proxies for smooth 4K and 60 fps playback. Exports always use originals.')
+        self.proxy_popover=Gtk.Popover.new(self.proxy_pill)
+        self.proxy_popover.set_position(Gtk.PositionType.BOTTOM)
+        pop=box(spacing=8,margin=12);pop.set_size_request(300,-1)
+        self.proxy_popover_title=label('Optimizing media for smooth preview','section')
+        pop.pack_start(self.proxy_popover_title,False,False,0)
+        self.proxy_popover_detail=label('Idle','muted');self.proxy_popover_detail.set_line_wrap(True);self.proxy_popover_detail.set_max_width_chars(38)
+        pop.pack_start(self.proxy_popover_detail,False,False,0)
+        self.proxy_progress_bar=Gtk.ProgressBar();self.proxy_progress_bar.set_show_text(True)
+        pop.pack_start(self.proxy_progress_bar,False,False,0)
+        self.proxy_cache_label=label('Cache: 0 MB','small');self.proxy_cache_label.get_style_context().add_class('muted')
+        pop.pack_start(self.proxy_cache_label,False,False,0)
+        actions=box(Gtk.Orientation.HORIZONTAL,6)
+        self.proxy_pause_button=button('Pause',self.toggle_proxy_pause)
+        self.proxy_prioritize_button=button('Prioritize timeline',self.prioritize_proxies)
+        self.proxy_clear_button=button('Clear cache',self.clear_proxy_cache)
+        for item in (self.proxy_pause_button,self.proxy_prioritize_button,self.proxy_clear_button):
+            actions.pack_start(item,True,True,0)
+        pop.pack_start(actions,False,False,2)
+        pop.pack_start(label('Audio and exports always use your original files.','small'),False,False,0)
+        pop.show_all();self.proxy_popover.add(pop)
+        self.proxy_pill.set_popover(self.proxy_popover)
+        self.proxy_pill.hide()
+        self.header.pack_end(self.proxy_pill)
 
     def make_welcome(self):
         outer=box(margin=40);outer.set_valign(Gtk.Align.CENTER)
@@ -1121,6 +1164,9 @@ class ClipCanvasWindow(Gtk.Window):
         self.canvas.on_end=lambda:self.update_play_button(False)
         self.canvas.on_loading=self.playback_loading
         self.canvas.on_overlay_draw=self.draw_layers
+        self.canvas.manage_proxies=True
+        self.canvas.auto_proxy=self._auto_proxy
+        self.canvas.preview_edge=preview_cache.normalize_quality(self._initial_preview_quality)
         self.view_lock=False
         self.preview_zoom_combo=Gtk.ComboBoxText()
         for factor,title in [('1','Fit'),('.25','25%'),('.5','50%'),('.75','75%'),('1.25','125%'),('1.5','150%'),('2','200%'),('3','300%'),('4','400%')]:
@@ -1137,9 +1183,10 @@ class ClipCanvasWindow(Gtk.Window):
             self.view_controls.pack_start(control,False,False,0)
         self.canvas_toolbar.pack_end(self.view_controls,False,False,0)
         self.preview_quality=Gtk.ComboBoxText()
-        for edge,title in [('0','Full resolution'),('1280','HD preview'),('640','Fast preview')]:self.preview_quality.append(edge,title)
-        self.preview_quality.set_active_id('0')
-        self.preview_quality.set_tooltip_text('Full uses original footage at the project canvas. HD (1280) and Fast (640) start immediately and prepare smaller cached videos in the background for faster later playback and seeking. Audio and export always use originals.')
+        for edge,title in [('auto','Auto (Smart proxy)'),('0','Full resolution'),('1280','HD preview'),('640','Fast preview')]:
+            self.preview_quality.append(edge,title)
+        self.preview_quality.set_active_id(self._initial_preview_quality)
+        self.preview_quality.set_tooltip_text('Auto plays standard clips at full resolution and automatically uses fast editing proxies for 4K or high-fps footage once ready. Full uses original footage at the project canvas. HD (1280) and Fast (640) prepare smaller cached videos in the background. Audio and final export always use originals.')
         self.preview_quality.connect('changed',self.preview_quality_changed)
         self.canvas_toolbar.pack_end(self.preview_quality,False,False,8)
         self.canvas.add_events(Gdk.EventMask.BUTTON_PRESS_MASK|Gdk.EventMask.BUTTON_RELEASE_MASK|Gdk.EventMask.POINTER_MOTION_MASK)
@@ -1256,15 +1303,209 @@ class ClipCanvasWindow(Gtk.Window):
         return self.crop_tools.press(event)
 
     def preview_quality_changed(self,combo):
-        edge=int(combo.get_active_id())
+        active_id=combo.get_active_id()
+        if active_id is None:return
+        edge=preview_cache.normalize_quality(active_id)
         if self.canvas.preview_edge==edge:return
         at=self.playhead;playing=self.canvas.playing
         self.cancel_scrub();self.canvas.stop();self.canvas.preview_edge=edge;self.preview_key=None
+        try:self.preferences.set('preview_quality',str(edge))
+        except OSError:pass
+        self.schedule_proxies()
         if self.project['clips']:
             if playing:
                 self.canvas.load_project(self.project,at,autoplay=True);self.update_play_button(True)
             else:self.begin_scrub();self.end_scrub(at)
         self.set_status('Preview: '+combo.get_active_text()+'. Export resolution is unchanged.')
+
+    @staticmethod
+    def _format_bytes(size):
+        size=max(0,int(size))
+        if size>=1024*1024*1024:return f'{size/(1024*1024*1024):.2f} GB'
+        if size>=1024*1024:return f'{size/(1024*1024):.1f} MB'
+        if size>=1024:return f'{size/1024:.0f} KB'
+        return f'{size} B'
+
+    def schedule_proxies(self):
+        if self.closed or not hasattr(self,'proxy_manager'):return
+        self.proxy_manager.schedule(
+            self.project,self.playhead,
+            preview_mode=self.canvas.preview_edge,
+            metadata_map=self.media_metadata,
+        )
+
+    def _on_proxy_change(self,snapshot):
+        GLib.idle_add(self._apply_proxy_snapshot,snapshot)
+
+    def _apply_asset_badge(self,badge,button_widget,path,info):
+        ctx=badge.get_style_context()
+        for name in ('ready','building'):ctx.remove_class(name)
+        base_tip='Add to timeline: '+path
+        if not info or info.get('state') in ('original',None):
+            badge.hide()
+            button_widget.set_tooltip_text(base_tip)
+            return
+        state=info.get('state')
+        if state=='ready':
+            badge.set_text('Proxy');ctx.add_class('ready');badge.show()
+            edge=info.get('edge') or 0
+            button_widget.set_tooltip_text(f'{base_tip}\nFast {edge}p editing proxy ready — exports use the original file.')
+        elif state=='building':
+            pct=int(max(0.0,min(1.0,float(info.get('progress',0.0))))*100)
+            badge.set_text(f'{pct}%');ctx.add_class('building');badge.show()
+            button_widget.set_tooltip_text(f'{base_tip}\nOptimizing fast editing proxy in background ({pct}%)…')
+        elif state=='queued':
+            badge.set_text('Proxy…');badge.show()
+            button_widget.set_tooltip_text(f'{base_tip}\nQueued for background editing proxy optimization.')
+        else:
+            badge.hide()
+            reason=info.get('reason','')
+            button_widget.set_tooltip_text(f'{base_tip}\nUsing original file ({reason}).' if reason else base_tip)
+
+    def _apply_proxy_snapshot(self,snapshot):
+        if self.closed:return False
+        if snapshot['generation']<self._proxy_ui_generation:return False
+        self._proxy_ui_generation=snapshot['generation']
+        self._proxy_snapshot=snapshot
+        active=snapshot['active'];queued=snapshot['queued'];completed=snapshot['completed'];total=snapshot['total']
+        remaining=queued+(1 if active is not None else 0)
+        paused=snapshot['paused'];playback_paused=snapshot['playback_paused']
+        if remaining>0:
+            idx=min(total,completed+1) if total else 1
+            if paused:
+                self.proxy_pill_label.set_text(f'Proxy paused · {completed}/{total}')
+                self.proxy_popover_title.set_text('Proxy optimization paused')
+                self.proxy_popover_detail.set_text(f'{remaining} clip(s) waiting to optimize.')
+                self.proxy_progress_bar.set_fraction(completed/max(1,total))
+                self.proxy_progress_bar.set_text(f'{completed}/{total}')
+                self.proxy_pause_button.set_label('Resume')
+            elif playback_paused:
+                self.proxy_pill_label.set_text('Optimizing paused (playing)')
+                self.proxy_popover_title.set_text('Paused during playback')
+                name=active['name'] if active else f'{remaining} clip(s) queued'
+                pct=int((active['progress'] if active else 0.0)*100)
+                self.proxy_popover_detail.set_text(f'{name} ({pct}%) — resumes automatically when playback pauses.')
+                self.proxy_progress_bar.set_fraction(active['progress'] if active else completed/max(1,total))
+                self.proxy_progress_bar.set_text(f'{pct}%' if active else f'{completed}/{total}')
+                self.proxy_pause_button.set_label('Pause')
+            elif active is not None:
+                pct=int(active['progress']*100)
+                self.proxy_pill_label.set_text(f'Optimizing media · {idx}/{total} ({pct}%)')
+                self.proxy_popover_title.set_text('Optimizing media for smooth preview')
+                self.proxy_popover_detail.set_text(f"{active['name']} · {active['edge']}p editing proxy")
+                self.proxy_progress_bar.set_fraction(active['progress'])
+                self.proxy_progress_bar.set_text(f'{pct}%')
+                self.proxy_pause_button.set_label('Pause')
+            else:
+                self.proxy_pill_label.set_text(f'Optimizing media · {idx}/{total}')
+                self.proxy_popover_title.set_text('Optimizing media for smooth preview')
+                self.proxy_popover_detail.set_text(f'{remaining} clip(s) queued.')
+                self.proxy_progress_bar.set_fraction(completed/max(1,total))
+                self.proxy_progress_bar.set_text(f'{completed}/{total}')
+                self.proxy_pause_button.set_label('Pause')
+            self.proxy_pill.show();self.proxy_pill_label.show()
+        else:
+            if self.proxy_popover.get_visible():self.proxy_popover.popdown()
+            self.proxy_pill.hide()
+            self.proxy_pause_button.set_label('Resume' if paused else 'Pause')
+        self.proxy_cache_label.set_text(
+            f"Cache: {self._format_bytes(snapshot['cache_bytes'])} ({snapshot['cache_files']} file(s)) · limit {self._format_bytes(preview_cache.MAX_BYTES)}"
+        )
+        statuses=snapshot['statuses']
+        for resolved,(badge,btn,raw_path) in list(self._asset_badges.items()):
+            self._apply_asset_badge(badge,btn,raw_path,statuses.get(resolved))
+        if self.canvas.live and not self.canvas.loading:
+            self.playback_loading(False)
+        return False
+
+    def _active_clip_optimizing(self):
+        snap=self._proxy_snapshot
+        if not snap or not self.project.get('clips'):return False
+        rows=model.timeline(self.project)
+        for clip,row in zip(self.project['clips'],rows):
+            if row['start']<=self.playhead<row['start']+row['duration'] and not model.is_still(clip):
+                info=self.proxy_manager.status_for(clip['path'])
+                if info and info.get('state') in ('building','queued'):return True
+        return False
+
+    def _preview_status_text(self,playing=False,scrubbing=False,used_proxy=None):
+        mode=self.canvas.preview_edge
+        if scrubbing:
+            return 'Scrubbing · Proxy' if used_proxy else 'Scrubbing'
+        if self.canvas.live and self.canvas._live is not None:
+            proxy_active=getattr(self.canvas._live,'used_proxy',False) if used_proxy is None else bool(used_proxy)
+            edge=getattr(self.canvas._live,'preview_edge',0)
+            if proxy_active:
+                tag='Fast proxy' if edge and edge<=640 else ('HD proxy' if edge else 'Proxy')
+                prefix='Auto' if mode=='auto' else ('Live' if playing else 'Paused')
+                return f'{prefix} · {tag}'
+            if mode=='auto' and self._active_clip_optimizing():
+                return 'Auto · Original (optimizing…)'
+            if mode==0:
+                return 'Live · Full resolution' if playing else 'Paused · Full resolution'
+            return 'Live preview' if playing else 'Paused preview'
+        if used_proxy:
+            return 'Paused · Proxy'
+        return 'Paused preview'
+
+    def toggle_proxy_pause(self):
+        snap=self.proxy_manager.snapshot()
+        if snap['paused']:
+            self.proxy_manager.resume()
+            self.set_status('Resumed background proxy optimization.')
+        else:
+            self.proxy_manager.pause()
+            self.set_status('Paused background proxy optimization.')
+
+    def prioritize_proxies(self):
+        self.proxy_manager.prioritize(
+            self.project,self.playhead,
+            preview_mode=self.canvas.preview_edge,
+            metadata_map=self.media_metadata,
+        )
+        self.set_status('Prioritized proxies from the current playhead forward.')
+
+    def clear_proxy_cache(self):
+        result=self.proxy_manager.clear_cache()
+        self.set_status(
+            f"Cleared {result['removed_files']} cached proxy file(s) ({self._format_bytes(result['removed_bytes'])}). Originals are untouched."
+        )
+
+    def toggle_auto_proxy(self,item):
+        enabled=bool(item.get_active())
+        if enabled==self._auto_proxy:return
+        self._auto_proxy=enabled
+        self.canvas.auto_proxy=enabled
+        self.scrub_session.auto_proxy=enabled
+        try:self.preferences.set('auto_proxy',enabled)
+        except OSError:pass
+        self.proxy_manager.set_enabled(enabled)
+        self.schedule_proxies()
+        self.set_status(
+            'Auto-optimize enabled: 4K and 60 fps clips build fast editing proxies automatically.'
+            if enabled else 'Auto-optimize disabled: Auto preview uses original files.'
+        )
+
+    def manage_proxy_cache(self):
+        stats=preview_cache.cache_stats()
+        dialog=Gtk.Dialog(title='Manage proxy cache',transient_for=self,modal=True)
+        dialog.add_buttons('Close',Gtk.ResponseType.CLOSE)
+        content=dialog.get_content_area();content.set_border_width(20);content.set_spacing(10)
+        content.pack_start(label('Disposable editing proxies','section'),False,False,0)
+        summary=label('','muted');summary.set_line_wrap(True);summary.set_max_width_chars(56)
+        def refresh_summary():
+            st=preview_cache.cache_stats()
+            extra=f" (+ {self._format_bytes(st['building_bytes'])} currently building)" if st['building_bytes'] else ''
+            summary.set_text(
+                f"Stored: {self._format_bytes(st['bytes'])} across {st['files']} file(s){extra}\n"
+                f"Budget: up to {self._format_bytes(st['max_bytes'])} / {st['max_files']} files\n"
+                f"Location: {st['directory']}\n\n"
+                "Proxies speed up 4K and 60 fps editing. Your original clips, project files, audio, and final exports never depend on this cache."
+            )
+        refresh_summary();content.pack_start(summary,False,False,0)
+        clear_btn=button('Clear proxy cache',lambda:(self.clear_proxy_cache(),refresh_summary()))
+        content.pack_start(clear_btn,False,False,4)
+        dialog.show_all();dialog.run();dialog.destroy()
 
     def add_card(self,index=None):
         if self.busy:return
@@ -1346,6 +1587,7 @@ class ClipCanvasWindow(Gtk.Window):
     def update_play_button(self,playing):
         self.play_button.set_label('Pause' if playing else 'Play')
         self.play_button.set_image(ui_theme.icon('media-playback-pause-symbolic' if playing else 'media-playback-start-symbolic',Gtk.IconSize.LARGE_TOOLBAR))
+        if hasattr(self,'proxy_manager'):self.proxy_manager.set_playback_active(bool(playing))
         if self.canvas.live:self.playback_loading(self.canvas.loading)
 
     def workspace_selected(self, item, mode):
@@ -1561,6 +1803,7 @@ class ClipCanvasWindow(Gtk.Window):
         self.recovery.clear()
         self.cancel_scrub()
         self.scrub_session.close()
+        self.proxy_manager.reset()
         self.canvas.set_still(None)
         self.canvas.reset_view()
         self.project=model.new_project(width,height);self.project_path=None;self.saved=json.dumps(self.project,sort_keys=True)
@@ -1572,6 +1815,7 @@ class ClipCanvasWindow(Gtk.Window):
         if self._expanded_view is not None:
             self.toggle_expanded_preview()
             self.cancel_workspace_restore()
+        self.proxy_manager.reset()
         self.canvas.stop();self.stack.set_visible_child_name('welcome')
 
     def name_changed(self,w):
@@ -1601,7 +1845,7 @@ class ClipCanvasWindow(Gtk.Window):
         self.scrub_session.close()
         self.adapt_frame_rate()
         self.canvas.stop();self.canvas.composited=False;self.preview_key=None;self.playhead=0;self.update_play_button(False)
-        self.preview_label.set_text('Press play to preview');self.refresh();self.show_selected_still()
+        self.preview_label.set_text('Press play to preview');self.refresh();self.show_selected_still();self.schedule_proxies()
 
     def adapt_frame_rate(self):
         for clip in self.project['clips']:
@@ -1641,6 +1885,7 @@ class ClipCanvasWindow(Gtk.Window):
 
     def refresh_assets(self):
         for child in self.assets.get_children():self.assets.remove(child)
+        self._asset_badges={}
         query=self.media_search.get_text().casefold();category=self.media_tabs.get_active_id()
         for item in self.project.get('assets',[]):
             kind={'video':'clips','audio':'audio','image':'image'}[item['kind']]
@@ -1659,10 +1904,19 @@ class ClipCanvasWindow(Gtk.Window):
                 duration=label(time_text(item['duration']),'media-duration');duration.set_halign(Gtk.Align.END);duration.set_valign(Gtk.Align.END)
                 duration.set_margin_end(4);duration.set_margin_bottom(4);preview.add_overlay(duration)
                 preview.set_overlay_pass_through(duration,True)
+            proxy_badge=None
+            if kind=='clips':
+                proxy_badge=label('','proxy-badge');proxy_badge.set_halign(Gtk.Align.START);proxy_badge.set_valign(Gtk.Align.START)
+                proxy_badge.set_margin_start(4);proxy_badge.set_margin_top(4);proxy_badge.set_no_show_all(True)
+                preview.add_overlay(proxy_badge);preview.set_overlay_pass_through(proxy_badge,True)
             content.pack_start(preview,False,False,0)
             name=label(Path(item['path']).name);name.set_ellipsize(Pango.EllipsizeMode.MIDDLE);name.set_max_width_chars(12)
             content.pack_start(name,False,False,0)
             b.add(content);b.set_tooltip_text('Add to timeline: '+item['path'])
+            if proxy_badge is not None:
+                resolved=preview_cache.ProxyManager._resolve(item['path'])
+                self._asset_badges[resolved]=(proxy_badge,b,item['path'])
+                self._apply_asset_badge(proxy_badge,b,item['path'],self.proxy_manager.status_for(item['path']))
             b.get_accessible().set_name('Add '+Path(item['path']).name+' to timeline')
             asset_id=item['id'];b.media_asset_id=asset_id
             b.connect('clicked',lambda _,key=asset_id:self.add_library_asset(key))
@@ -2492,6 +2746,7 @@ class ClipCanvasWindow(Gtk.Window):
                 if kind!='layers':self.load_asset(item,kind)
             self.stack.set_visible_child_name('editor')
             self.changed() if add_to_timeline else self.refresh()
+            self.schedule_proxies()
             self.set_status(f'Imported {len(items)} local file(s). Click an asset in Your media to add it to the timeline.')
         if errors:self.error('\n'.join(errors))
         return False
@@ -2537,6 +2792,7 @@ class ClipCanvasWindow(Gtk.Window):
         item=self.selected_item()
         if item and self.selected[0]=='clips' and item.get('path')==path and hasattr(self,'extract_button'):
             self.extract_button.set_sensitive(self.extraction_available(item))
+        self.schedule_proxies()
         return False
 
     def asset_ready(self,path,kind,data):
@@ -2565,8 +2821,11 @@ class ClipCanvasWindow(Gtk.Window):
         if loading and self.canvas.playing:
             message=getattr(self.canvas,'loading_message','Loading preview…')
             self.preview_label.set_text(message);self.preview_label.set_tooltip_text(message)
-        elif self.canvas.live:self.preview_label.set_text('Live preview' if self.canvas.playing else 'Paused preview')
-        elif self.preview_label.get_text() in ('Loading preview…','Live preview','Paused preview'):
+        elif self.canvas.live:
+            text=self._preview_status_text(playing=self.canvas.playing)
+            self.preview_label.set_text(text)
+            self.preview_label.set_tooltip_text(text+' — exports always use original media.')
+        elif self.preview_label.get_text() in ('Loading preview…','Live preview','Paused preview','Auto · Fast proxy','Auto · HD proxy','Auto · Proxy','Auto · Original (optimizing…)','Live · Full resolution','Paused · Full resolution'):
             self.preview_label.set_text('Press play to preview')
 
     def playback_error(self,message):
@@ -2644,7 +2903,9 @@ class ClipCanvasWindow(Gtk.Window):
             if not cancel.is_set() and (current or self._drag_scrubbing) and (self._drag_scrubbing or self._scrub_settling):
                 if picture:
                     self.canvas.set_composed_frame(picture,duration)
-                    self.preview_label.set_text('Scrubbing' if self._drag_scrubbing else 'Paused preview')
+                    text=self._preview_status_text(scrubbing=self._drag_scrubbing,used_proxy=picture.get('used_proxy'))
+                    self.preview_label.set_text(text)
+                    self.preview_label.set_tooltip_text(text+' — exports always use original media.')
                 elif error and not isinstance(error,engine.RenderCancelled):self.set_status(str(error))
                 if self._scrub_settling and current:
                     self._scrub_settling=False;self._position_target=None
@@ -2689,7 +2950,8 @@ class ClipCanvasWindow(Gtk.Window):
         at=item['in']+(seconds-timing['start'])*item.get('speed',1)
         target=self.temp/f'scrub-{serial}.png'
         overlays=[copy.deepcopy(layer) for layer in self.project.get('layers',[]) if layer['kind']=='video' and layer['start']<=seconds<layer['end']]
-        overlay_frames=[];preview_edge=self.canvas.preview_edge or max(self.project['width'],self.project['height'])
+        raw_edge=self.canvas.preview_edge
+        overlay_frames=[];preview_edge=(raw_edge if isinstance(raw_edge,int) and raw_edge>0 else max(self.project['width'],self.project['height']))
         def finish(error):
             if not self.closed and serial==self.scrub_serial and not self.preview_key and not self.canvas.live:
                 if error:self.set_status(str(error))
@@ -2835,16 +3097,22 @@ class ClipCanvasWindow(Gtk.Window):
             else:done(path)
             return False
         def work():
+            proxy_suspended=False
             try:
-                # Wait in the worker, not GTK, until the former live decoder and
-                # any cancelled scrub frame have released their FFmpeg process.
+                # Wait in the worker, not GTK, until the former live decoder,
+                # any cancelled scrub frame, and any background proxy encoder
+                # have released their FFmpeg processes before export starts.
                 if live:
                     live.thread.join(timeout=8)
                     if live.thread.is_alive():raise engine.RenderError('The preview is still stopping. Please try exporting again.')
                 try:self.frame_pool.submit(lambda:None).result(timeout=8)
                 except TimeoutError:raise engine.RenderError('The preview frame is still stopping. Please try exporting again.') from None
+                self.proxy_manager.suspend_for_export(timeout=8.0)
+                proxy_suspended=True
                 engine.render(snapshot,path,preview=preview,progress=progress,cancel=self.cancel_event,quality=quality,preview_edge=preview_edge,speed=speed,encoding=encoding);error=None
             except Exception as e:error=e
+            finally:
+                if proxy_suspended:self.proxy_manager.resume_after_export()
             GLib.idle_add(finish,error)
         self.pool.submit(work)
 
@@ -2894,6 +3162,7 @@ class ClipCanvasWindow(Gtk.Window):
         except Exception as e:self.error(str(e));return
         if self._expanded_view is not None:
             self.toggle_expanded_preview()
+        self.proxy_manager.reset()
         self.canvas.set_still(None);self.canvas.reset_view();self.project=project;self.project_path=path;self.saved=json.dumps(project,sort_keys=True)
         self.recovery.clear();self.cancel_scrub()
         self.history=[];self.future=[];self.selected=None;self.selection.clear();self.preview_key=None;self.playhead=0
@@ -2904,7 +3173,7 @@ class ClipCanvasWindow(Gtk.Window):
             self.load_asset({**asset,'in':0},'audio' if asset['kind']=='audio' else 'clips')
         for item in project.get('layers',[]):self.layer_tools.load_asset(item)
         self.show_selected_still()
-        self.adapt_frame_rate();self.set_status('Project opened. Press play to preview.')
+        self.adapt_frame_rate();self.schedule_proxies();self.set_status('Project opened. Press play to preview.')
 
     def autosave(self):
         if self.closed:return False
@@ -2938,6 +3207,7 @@ class ClipCanvasWindow(Gtk.Window):
         old,project,original=choices[index]
         if self._expanded_view is not None:
             self.toggle_expanded_preview()
+        self.proxy_manager.reset()
         self.cancel_scrub();self.canvas.set_still(None);self.canvas.reset_view();self.project=project;self.project_path=original;self.saved=''
         self.selected=None;self.selection=set();self.history=[];self.future=[];self.preview_key=None;self.playhead=0
         self.sync_project_widgets();self.stack.set_visible_child_name('editor');self.use_project_workspace();self.refresh()
@@ -2947,6 +3217,7 @@ class ClipCanvasWindow(Gtk.Window):
         for asset in project.get('assets',[]):
             self.load_asset({**asset,'in':0},'audio' if asset['kind']=='audio' else 'clips')
         for item in project.get('layers',[]):self.layer_tools.load_asset(item)
+        self.schedule_proxies()
         try:self.recovery.write(project,original);old.unlink()
         except OSError as e:self.set_status(f'Recovered; save your project now: {e}');return
         self.set_status('Unsaved project recovered. Save to keep it, or relink any missing media.')
@@ -3104,7 +3375,8 @@ class ClipCanvasWindow(Gtk.Window):
             if timer:GLib.source_remove(timer)
         self.recovery.clear();self.cancel_scrub()
         self.scrub_session.close()
-        self.closed=True;self.canvas.stop();self.pool.shutdown(wait=False,cancel_futures=True)
+        self.closed=True;self.canvas.stop();self.proxy_manager.close(timeout=5.0)
+        self.pool.shutdown(wait=False,cancel_futures=True)
         self.frame_pool.shutdown(wait=False,cancel_futures=True)
         # Workers may still be finishing thumbnails; remove their temp directory after they exit.
         def clean():self.pool.shutdown(wait=True);self.frame_pool.shutdown(wait=True);shutil.rmtree(self.temp,ignore_errors=True)

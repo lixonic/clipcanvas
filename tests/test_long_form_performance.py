@@ -521,6 +521,25 @@ class LongFormPerformanceTests(unittest.TestCase):
                     ov_end = index.clip_end_frames[j]
                     self.assertFalse(ov_begin < win_stop < ov_end)
 
+    def test_window_planner_advances_over_faded_card_bridges_to_avoid_video_tail_reopens(self):
+        p = model.new_project(1080, 1920)
+        p['fps'] = 24.0
+        for i in range(6):
+            vid = model.new_clip(self.v_long)
+            vid.update(out=min(vid['out'], 6.0), transition='fade', transition_duration=0.5)
+            card = model.new_card('#000000', 1.0)
+            card.update(transition='fade', transition_duration=0.5)
+            p['clips'].extend([vid, card])
+        p['clips'][-1]['transition'] = 'none'
+        index = lazy_preview._TimelineIndex(p)
+        windows = list(lazy_preview._plan_video_windows(index, 0, index.total_frames))
+        self.assertGreaterEqual(len(windows), 2)
+        for win_first, win_stop, c_start, c_end in windows[1:]:
+            self.assertTrue(
+                model.is_still(index.clips[c_start]),
+                f'Window starting at {win_first/index.fps:.2f}s should start on the card bridge, not reopen video clip {c_start}',
+            )
+
     def test_windowed_playback_paces_audio_and_buffers_both_streams_on_slow_video(self):
         p = model.new_project(160, 90)
         p['fps'] = 24.0

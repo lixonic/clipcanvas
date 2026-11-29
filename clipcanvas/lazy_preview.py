@@ -27,9 +27,9 @@ MIN_STARTUP_VIDEO_WINDOW_SECONDS = 2.0
 MIN_STEADY_VIDEO_WINDOW_SECONDS = 10.0
 MAX_STARTUP_WINDOW_CLIPS = 4
 MAX_STEADY_WINDOW_CLIPS = 6
-PREFETCH_MAX_BYTES = 96 * 1024 * 1024
+PREFETCH_MAX_BYTES = 128 * 1024 * 1024
 PREFETCH_MIN_FRAMES = 12
-PREFETCH_MAX_FRAMES = 48
+PREFETCH_MAX_FRAMES = 96
 FIRST_AUDIO_WINDOW_SECONDS = 12.0
 AUDIO_WINDOW_SECONDS = 30.0
 MIX_PREROLL_SECONDS = 0.25
@@ -202,6 +202,18 @@ def _plan_video_windows(index, first, last):
                     break
                 c_end += 1
 
+        # Avoid ending a window on the overlapping tail of a video clip when
+        # advancing over a zero-cost still/card bridge (or short final clip)
+        # lets the next window start cleanly instead of re-opening and seeking
+        # to the end of a long GOP video clip just for its fade tail.
+        while (c_end < n_clips
+               and index.rows[c_end - 1]['overlap'] > 0
+               and not model.is_still(index.clips[c_end - 1])
+               and (model.is_still(index.clips[c_end])
+                    or (c_end + 1 == n_clips
+                        and (last - _stop_for_end(index, c_end, last)) / fps <= 4.0))):
+            c_end += 1
+
         natural_stop = _stop_for_end(index, c_end, last)
         win_stop = natural_stop
         # Time-slice long windows when overlays/captions or drifting sparkles exist beyond the horizon.
@@ -218,7 +230,8 @@ def _plan_video_windows(index, first, last):
                 )
             if not needs_time_slice:
                 needs_time_slice = any(
-                    clip.get('sparkle_patch') for clip in index.clips[c_start:c_end]
+                    clip.get('sparkle_patch') and index.rows[i]['duration'] > max_seconds
+                    for i, clip in enumerate(index.clips[c_start:c_end], start=c_start)
                 )
             if needs_time_slice:
                 cap_stop = cursor + max_frames
@@ -253,10 +266,16 @@ class _CompositeCancel:
         return self._local.is_set() or self._external.is_set()
 
 
-def video(project, start, edge, cancel, metrics=None):
+def video(project, start, edge, cancel, metrics=None, proxy_policy=None):
     index = _TimelineIndex(project)
     fps = index.fps
-    width, height = engine.preview_dimensions(project, edge)
+    if proxy_policy is None:
+        output_edge, proxy_policy = preview_cache.resolve_playback_profile(
+            project, start, edge, rows=index.rows,
+        )
+    else:
+        output_edge = int(edge)
+    width, height = engine.preview_dimensions(project, output_edge)
     size = width * height * 3 // 2
     first = math.ceil(start * fps - 1e-7)
     last = index.total_frames
@@ -285,15 +304,18 @@ def video(project, start, edge, cancel, metrics=None):
                 slice_rows = index.rows[c_start:c_end]
                 with tempfile.TemporaryDirectory(prefix='clipcanvas-lazy-video-') as scratch:
                     proxies = {}
-                    if edge:
-                        for clip in window['clips']:
-                            if not model.is_still(clip):
-                                proxy = preview_cache.lease_available(clip['path'], edge, scratch)
+                    for clip in window['clips']:
+                        if not model.is_still(clip):
+                            clip_edge = proxy_policy.edge_for_clip(clip)
+                            if clip_edge:
+                                proxy = preview_cache.lease_available(clip['path'], clip_edge, scratch)
                                 if proxy:
                                     proxies[clip['path']] = proxy
+                    if metrics is not None and proxies:
+                        metrics.mark_proxy_used()
                     args, graph, _ = engine._graph(
                         window, True, scratch, video_only=True,
-                        cancel=effective_cancel, preview_edge=edge, picture_start=t_first,
+                        cancel=effective_cancel, preview_edge=output_edge, picture_start=t_first,
                         proxies=proxies, clip_origin=clip_origin, window_end=t_stop,
                         prepared_layers=True, global_rows=slice_rows,
                         frame_range=(win_first, win_stop),

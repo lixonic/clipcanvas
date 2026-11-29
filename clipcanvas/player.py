@@ -59,6 +59,8 @@ class VideoCanvas(Gtk.DrawingArea):
         self.viewport_rect = None
         self.preview_zoom = 1.0
         self.preview_edge = 0
+        self.manage_proxies = False
+        self.auto_proxy = True
         self.pan_x = self.pan_y = 0.0
         self.on_view_changed = None
         self._pan_drag = None
@@ -289,7 +291,8 @@ class VideoCanvas(Gtk.DrawingArea):
         try:
             self._live = StreamPlayer(project, start, autoplay,
                 lambda sample: self._receive_sample(sample, generation), error, end,
-                volume=self._pipeline.get_property('volume'), preview_edge=self.preview_edge, buffering=buffering)
+                volume=self._pipeline.get_property('volume'), preview_edge=self.preview_edge,
+                buffering=buffering, warmup=not self.manage_proxies, auto_proxy=self.auto_proxy)
         except Exception as problem:
             self.stop()
             self.composited = False

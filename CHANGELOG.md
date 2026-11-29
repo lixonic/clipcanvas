@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.27.1 — 2026-11-29
+
+- Eliminate mid-playback window-boundary stalls on timelines where video clips fade through short cards/stills (such as watermark-patched 1080×1920 sequences): advance steady and startup video window boundaries past still/card fade bridges so subsequent windows start cleanly on the zero-cost card instead of re-opening and deep-seeking the tail of the previous video clip.
+- Avoid needlessly time-slicing short sparkle-patched clips that already fit within the window horizon, and raise the bounded video frame lookahead buffer to 128 MB / up to 96 frames.
+
+## 0.27.0 — 2026-11-29
+
+- Add the **Pro-NLE Auto-Proxy Workflow** for smooth 4K, 60 fps, and high-bitrate editing while keeping edits non-destructive and rendering audio and exports from original media:
+  - Classify heavy media automatically (`> 1080p`, `> 1080p35` pixel rate, `> 35 Mbps`, or HEVC/AV1/VP9 at `>= 1080p`) while keeping light 720p/1080p ≤30 fps clips at full resolution and falling back to originals for ineligible 10-bit/HDR, wide-gamut, VFR, or nonzero-start-time sources.
+  - Replace ad-hoc play-time warmup in the editor with a window-scoped `ProxyManager` that starts immediately on import/project open/relink, prioritizes timeline clips from the playhead forward, uses a 0.5-second GOP (`-bf 0`) for fast random seeks/scrubbing, suspends active builds via `SIGSTOP`/`SIGCONT` during live playback to prevent cold-playback CPU contention, and cancels/joins cleanly before export, project switch, or window close.
+  - Default preview quality to **Auto (Smart proxy)** (honoring saved explicit preferences), decoupling the stable per-playback canvas size from per-clip proxy leasing so distant heavy clips never shrink a light opening while heavy clips still hot-swap seamlessly across newly planned windows and transitions.
+  - Hold hard-linked proxy leases across the native `ScrubSession` decoder lifetime so concurrent cache eviction or clearing never interrupts scrubbing, and tighten proxy scrub stepping for instant 4K60 scrubbing.
+  - Harden the preview proxy cache (4 GB / 128-file default budget, free-space guard, source fingerprint revalidation before atomic publish, session failure tracking, and non-destructive `clear_cache()`).
+  - Add Pro-NLE proxy UI visibility: a non-intrusive header progress pill with Pause/Resume/Prioritize/Clear controls, media-library thumbnail `Proxy` / `%` badges, proxy-aware preview status labels, and Project menu **Auto-optimize 4K & 60 fps media** and **Manage proxy cache…** options.
+- Fix slow seeking into mismatched-FPS clips (such as 25 fps clips on a 59.94 fps timeline) by seeking directly to exact project frame boundaries with first-frame PTS offset alignment instead of falling back to `skip = 0` over 40-second LCM periods.
+
 ## 0.26.1 — 2026-11-29
 
 - Default new and reopened 9:16 projects to the **Portrait** workspace unless an explicit workspace preference was saved.

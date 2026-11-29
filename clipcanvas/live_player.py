@@ -1,4 +1,5 @@
 """Clocked native playback of the composition's unencoded video/audio stream."""
+import contextlib
 import copy
 import json
 import math
@@ -11,20 +12,22 @@ import gi
 gi.require_version('Gst', '1.0')
 from gi.repository import GLib, Gst
 
-from . import engine, model, watermark
+from . import engine, model, preview_cache, watermark
 from . import lazy_preview
 
 
 class PlaybackMetrics:
     """Lightweight monotonic timings for startup, refills, and frame cadence."""
 
-    def __init__(self, project, start, preview_edge, lazy, reason):
+    def __init__(self, project, start, preview_edge, lazy, reason, preview_mode=None):
         self._lock = threading.Lock()
         self.begun = time.monotonic()
         self.route = 'windowed' if lazy else 'continuous'
         self.route_reason = reason
         self.start_seconds = float(start)
         self.preview_edge = int(preview_edge)
+        self.preview_mode = str(preview_mode if preview_mode is not None else preview_edge)
+        self.used_proxy = False
         self.clips = len(project.get('clips', []))
         self.layers = len(project.get('layers', []))
         self.captions = len(project.get('captions', []))
@@ -140,6 +143,10 @@ class PlaybackMetrics:
                     'message': str(message),
                 })
 
+    def mark_proxy_used(self):
+        with self._lock:
+            self.used_proxy = True
+
     def mark_stop_request(self, duration_ms):
         with self._lock:
             self.stop_request_ms = round(float(duration_ms), 2)
@@ -160,6 +167,8 @@ class PlaybackMetrics:
                 'route_reason': self.route_reason,
                 'start_seconds': self.start_seconds,
                 'preview_edge': self.preview_edge,
+                'preview_mode': self.preview_mode,
+                'used_proxy': self.used_proxy,
                 'clips': self.clips,
                 'layers': self.layers,
                 'captions': self.captions,
@@ -234,6 +243,27 @@ def _pack_i420_rows(data, width, height):
     return bytes(out)
 
 
+def _warmup_targets(project, start, proxy_policy):
+    """Order unpatched video clip (path, edge) targets from the current playhead forward."""
+    rows = model.timeline(project)
+    clips = project.get('clips', [])
+    first_idx = next((i for i, row in enumerate(rows) if row['start'] + row['duration'] > start), 0)
+    ordered = clips[first_idx:] + clips[:first_idx]
+    targets = []
+    seen = set()
+    for clip in ordered:
+        if model.is_still(clip) or watermark.active(clip):
+            continue
+        edge = proxy_policy.edge_for_clip(clip)
+        if not edge:
+            continue
+        key = (clip['path'], int(edge))
+        if key not in seen:
+            seen.add(key)
+            targets.append(key)
+    return targets
+
+
 def _warmup_paths(project, start):
     """Order unpatched video clip paths from the current playhead forward."""
     rows = model.timeline(project)
@@ -267,13 +297,20 @@ class StreamPlayer:
     Matroska transports raw I420 frames and PCM audio. Both sinks share Gst's
     clock, including pauses while the shared buffer refills.
     """
-    def __init__(self, project, start, autoplay, sample, error, end, volume=1, preview_edge=640, buffering=None):
-        self.preview_edge = preview_edge
+    def __init__(self, project, start, autoplay, sample, error, end, volume=1, preview_edge=640, buffering=None,
+                 *, warmup=True, auto_proxy=True):
         self.project = copy.deepcopy(project)
         model.adapt_frame_rate(self.project)
         project = self.project
         self.total = model.project_duration(project)
         self.start = max(0, min(start, max(0, self.total - 1 / project['fps'])))
+        self.preview_mode = preview_cache.normalize_quality(preview_edge)
+        output_edge, proxy_policy = preview_cache.resolve_playback_profile(
+            project, self.start, self.preview_mode, auto_enabled=auto_proxy,
+        )
+        self.preview_edge = output_edge
+        self.proxy_policy = proxy_policy
+        self.warmup = bool(warmup)
         self.cancel = threading.Event()
         self._av_cond = threading.Condition()
         self._lifecycle_lock = threading.Lock()
@@ -286,11 +323,13 @@ class StreamPlayer:
         self._wanted_playing = autoplay
         self._buffering_callback = buffering
         self.lazy, route_reason = lazy_preview.route_reason(project)
-        self.metrics = PlaybackMetrics(project, self.start, preview_edge, self.lazy, route_reason)
+        self.metrics = PlaybackMetrics(
+            project, self.start, self.preview_edge, self.lazy, route_reason, preview_mode=self.preview_mode,
+        )
         description = pipeline_description()
         if self.lazy:
             from fractions import Fraction
-            width, height = engine.preview_dimensions(project, preview_edge)
+            width, height = engine.preview_dimensions(project, self.preview_edge)
             rate = Fraction(project['fps']).limit_denominator(100000)
             frame_bytes = width * height * 3 // 2
             mq_bytes = max(67108864, min(201326592, frame_bytes * math.ceil(project['fps'] * 1.6) + 4 * 1024 * 1024))
@@ -357,13 +396,21 @@ class StreamPlayer:
         if should_flush:
             self.metrics.flush_log()
 
+    @property
+    def used_proxy(self):
+        return self.metrics.used_proxy
+
     def _feed(self, error):
         try:
             if self.lazy:
                 self._feed_lazy(error)
                 return
-            stream = engine.live_stream(self.project, self.start, self.cancel, preview_edge=self.preview_edge,
-                                        status=self._preparing)
+            stream = engine.live_stream(
+                self.project, self.start, self.cancel,
+                preview_edge=self.preview_mode, status=self._preparing,
+                warmup=self.warmup, proxy_policy=self.proxy_policy,
+                on_proxies=lambda used: self.metrics.mark_proxy_used() if used else None,
+            )
             source = self.pipeline.get_by_name('source')
             try:
                 for data in stream:
@@ -423,10 +470,10 @@ class StreamPlayer:
                         with av_cond:
                             av_state['video_pts'] = offset + count / rate
                             av_cond.notify_all()
-                    if source.emit('push-buffer', buffer) != Gst.FlowReturn.OK:
-                        break
                     if kind == 'audio' and count == units:
                         self.metrics.mark_audio_pushed()
+                    if source.emit('push-buffer', buffer) != Gst.FlowReturn.OK:
+                        break
                 if not self.cancel.is_set():
                     source.emit('end-of-stream')
             except Exception as problem:
@@ -443,12 +490,24 @@ class StreamPlayer:
             args=('audio', lazy_preview.audio(self.project, self.start, self.cancel, metrics=self.metrics)),
             daemon=True,
         )
-        from . import preview_cache
-        paths = _warmup_paths(self.project, self.start) if self.preview_edge else []
-        with preview_cache.PreviewWarmup(paths, self.preview_edge, self.cancel):
+        if self.warmup:
+            targets = _warmup_targets(self.project, self.start, self.proxy_policy)
+            warmup_ctx = (
+                preview_cache.PreviewWarmup([p for p, _ in targets], self.preview_edge, self.cancel)
+                if self.preview_mode != 'auto'
+                else preview_cache.PreviewWarmup(targets, None, self.cancel)
+            )
+        else:
+            warmup_ctx = contextlib.nullcontext()
+        with warmup_ctx:
             audio.start()
             try:
-                feed('video', lazy_preview.video(self.project, self.start, self.preview_edge, self.cancel, metrics=self.metrics))
+                video_kwargs = {'metrics': self.metrics}
+                if self.preview_mode == 'auto':
+                    video_kwargs['proxy_policy'] = self.proxy_policy
+                feed('video', lazy_preview.video(
+                    self.project, self.start, self.preview_edge, self.cancel, **video_kwargs,
+                ))
             finally:
                 audio.join()
 

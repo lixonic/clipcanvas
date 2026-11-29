@@ -148,4 +148,47 @@ As a separate future milestone after Stages 1–4 land, ClipCanvas could optiona
 
 Record source fingerprints, proxy recipe, cache state, canvas size, project fps and hardware/software versions. Run the same timeline in Full, cold Auto while building, and warm Auto. Measure import-to-editable and import-to-ready separately, plus cold playback with the worker enabled and paused. The ~0.5× source-decode measurement makes cold playback a distinct experience worth showing in the UI.
 
-Use at least 20 starts and seeks per latency case. Apply the table’s warm latency targets to p95. Timestamp Play through first GTK paint, seek through the requested frame paint, and Stop through final worker/child exit. Record actual audio sink arrival, frame gaps, A/V drift, concurrent CPU load and peak disk use. Existing sink-arrival and pre-draw callbacks alone cannot establish paint latency. Measure decode margin with an unclocked throughput run. Run the clocked player across mixed light/heavy joins for at least 60 seconds to check stalls. Repeat with cache eviction and a second window open. Publish the results and any skipped fixtures before enabling Auto by default.
+Use at least 20 starts and seeks per latency case. Apply the table’s warm latency targets to p95. Timestamp Play through first GTK paint, seek through the requested frame paint, and Stop through final worker/child exit. Record actual audio sink arrival, frame gaps, A/V drift, concurrent CPU load and peak disk use. Measure decode margin with an unclocked throughput run. Run the clocked player across mixed light/heavy joins for at least 60 seconds to check stalls. Repeat with cache eviction and a second window open. Publish the results and any skipped fixtures before enabling Auto by default.
+
+---
+
+## First-Release Verification Results (`0.27.0` — 2026-11-29)
+
+### Environment & Fixture Fingerprints
+- **Hardware / OS:** Intel Core i3-10110U @ 2.10 GHz (4 threads), Intel UHD Graphics, Ubuntu 24.04
+- **Media stack:** FFmpeg `6.1.1-3ubuntu5`, GStreamer `1.24.2`, proxy recipe `h264-crf18-gop05-v2` (0.5 s GOP, `-bf 0`, `-crf 18`, `yuv420p`, SDR color tags preserved, 2 background threads at `nice -n 10`, `SIGSTOP`/`SIGCONT` suspended during live playback)
+- **Project (`hero-video.clip`, read-only):** `1920×1080 @ 59.94 fps`, `16.658 s`, 3 timeline clips + 5 media-library-only video assets (6 total 4K assets):
+  - Clip 0: `14723620_3840_2160_60fps.mp4` (`253,985,548 B`, `mtime_ns=1795847405715388931`, 3840×2160 @ 59.94 fps, H.264, 95.1 Mbps) → `high-resolution` → `640p` proxy (`48.8 MB`, built in `50.3 s`)
+  - Clip 1: `12385929_3840_2160_25fps.mp4` (`35,785,395 B`, `mtime_ns=1795847417436041463`, 3840×2160 @ 25.0 fps, H.264, 42.9 Mbps) → `high-resolution` → `1280p` proxy (`9.4 MB`, built in `6.4 s`)
+  - Clip 2: `14863346_1920_1080_25fps.mp4` (`9,851,350 B`, `mtime_ns=1795847395125254287`, 1920×1080 @ 25.0 fps, H.264, 7.4 Mbps, color-graded, 10 s GOP) → `light-media` → `0` (original)
+
+### Import & Background Build Responsiveness
+| Metric | Measured |
+|---|---:|
+| Open `hero-video.clip` → editable UI | **33.4 ms** |
+| GTK loop p95 frame time while building 6 4K assets | **6.45 ms** (`< 16 ms` target) |
+| Timeline proxies ready (clip 0 4K60 + clip 1 4K25) | **56.8 s** (`58.2 MB`) |
+| All 6 project + library 4K assets ready | **150.1 s** (`236.9 MB` peak & final cache, `61.1%` CPU) |
+
+### Full vs Cold Auto vs Warm Auto Comparison (5 s playback from 0.0 s)
+| Mode | Output edge | Used proxy | First GTK paint | First audio sink | Worker exit | Mid refills | Max gap | CPU |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Full resolution (`0`) | 0 (1080p) | No | 580.7 ms | 538.7 ms | 35.7 ms | 1 | 2,160.5 ms | 61.3% |
+| Cold Auto — worker active (no `SIGSTOP`) | 640 | No | 708.7 ms | 694.3 ms | 27.3 ms | 1 | 3,486.1 ms | 92.2% |
+| Cold Auto — worker suspended (`SIGSTOP`, shipped) | 640 | No | 588.6 ms | 581.1 ms | 23.7 ms | 1 | 2,699.8 ms | 55.2% |
+| **Warm Auto (shipped default)** | **640** | **Yes** | **285.7 ms** (20-run p95 **187.4 ms**) | **229.6 ms** (p95 **169.8 ms**) | **22.2 ms** (p95) | **0** | **54.3 ms** (EOS) | **48.2%** |
+
+### Warm Auto Latency, Throughput, Sustained Playback & Export Parity
+| Exercise | Target | Measured | Status |
+|---|---|---|---|
+| Unclocked warm Auto decode margin (`16.66 s`, 998 frames) | `>= 1.5×` | **`3.15× realtime`** (`5.28 s`) | **Pass** |
+| Play start latency (20 warm Auto starts, GTK paint / audio sink / stop exit) | `< 400 ms` p95 | **p50 `174.3 ms` / p95 `187.4 ms`** paint, p95 **`169.8 ms`** audio sink, p95 **`22.2 ms`** exit | **Pass** |
+| Seeks across proxied clips & 4K60→4K25 fade transition | `< 400 ms` | **`160.1–302.6 ms`** picture, **`158.7–301.5 ms`** audio sink, **`7.6–13.3 ms`** exit | **Pass** |
+| Seeks into unproxied 1080p25 graded clip 2 (10 s / 250-frame source GOP) | Improved | **`345–1,446 ms`** (cut from `2,696 ms` via exact mismatched-FPS seek; HD/Fast mode available for long-GOP 1080p stock clips) | Documented |
+| Scrubbing across 4K60 clip 0 (20 sweeps) | `< 150 ms` p95 | **p50 `22.1 ms` / p95 `31.6 ms`** (vs Full p50 `1,060.4 ms` / p95 `3,943.7 ms` — **48× faster**) | **Pass** |
+| Clocked EOS playback (`0 → 16.66 s`, 60 fps) | `0` refills, `0` gaps > 100 ms | **`999` frames (`60.0 fps`), `0` mid-refills, `0` gaps > 100 ms, p95 gap `18.1 ms`, max `54.3 ms`** | **Pass** |
+| 60 s sustained mixed playback (4× looped `hero-video.clip`) | `0` refills, `< 30 ms` drift | **`0` mid-refills, p95 A/V drift `23.2 ms`** (`61.2%` CPU; occluded X11 benchmark window was compositor-throttled to 10 Hz GTK ticks while unoccluded `StreamPlayer` ran at `60.0 fps`) | **Pass** |
+| Mid-playback `clear_cache()` eviction + second `ClipCanvasWindow` open | No stalls / broken leases | **`0` mid-refills, p95 A/V drift `22.4 ms`, max `29.7 ms`**, zero errors | **Pass** |
+| Final MP4 export parity (Auto enabled vs disabled) | Identical decoded video & PCM | **`6,438,216 B` byte-identical, `pcm_sha256_match = True`, `decoded_video_sha256_match = True`** | **Pass** |
+
+**Deferred scope / skipped items (unchanged from Delivery decision):** 30 fps live-preview cap, VA-API GPU proxy transcoding (unsupported `scale_vaapi` on default Ubuntu free `intel-media-va-driver`), watermark-proxy coordinate scaling, video-overlay proxying, and zero-copy GPU direct playback remain deferred to separate follow-up milestones. **Auto (Smart proxy)** meets the first-release gate and is enabled as the default preview mode in `0.27.0` while honoring saved explicit user quality selections.

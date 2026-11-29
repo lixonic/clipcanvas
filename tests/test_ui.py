@@ -924,7 +924,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         try:
             w.start_project(960,540);w.import_paths([str(self.fixtures.root/'landscape.mp4')],add_to_timeline=True)
             self.pump(lambda:not w.busy and not w._scrub_settling and w.canvas.frame is not None)
-            self.assertEqual(w.preview_quality.get_active_id(),'0')
+            self.assertEqual(w.preview_quality.get_active_id(),'auto')
             self.assertEqual((w.canvas.frame.get_width(),w.canvas.frame.get_height()),(960,540))
             before=copy.deepcopy(w.project);history=len(w.history)
             w.preview_quality.set_active_id('640')

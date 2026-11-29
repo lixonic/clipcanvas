@@ -6,6 +6,8 @@ No proxy file, reduced resolution or background movie render is required.
 """
 import math
 from pathlib import Path
+import shutil
+import tempfile
 import threading
 import time
 
@@ -72,30 +74,68 @@ class ScrubSession:
         self.pipeline = self.sink = self.path = None
         self._lock = threading.Lock()
         self.last_backend = None
+        self.last_used_proxy = False
+        self.auto_proxy = True
         self.open_count = 0
         self._source_pts = self._source_picture = None
         self._range_filter = None
+        self._lease_dir = None
+        self._clip_path = None
+        self._clip_edge = None
+        self._leased_proxy = False
 
     def close(self):
         with self._lock:
             pipeline, self.pipeline = self.pipeline, None
             range_filter, self._range_filter = self._range_filter, None
+            lease_dir, self._lease_dir = self._lease_dir, None
             self.sink = self.path = None
+            self._clip_path = self._clip_edge = None
+            self._leased_proxy = False
             self._source_pts = self._source_picture = None
         if pipeline is not None:
             pipeline.set_state(Gst.State.NULL)
         if range_filter is not None:
             range_filter.close()
+        if lease_dir is not None:
+            shutil.rmtree(lease_dir, ignore_errors=True)
 
     @staticmethod
     def _check(cancel):
         if cancel is not None and cancel.is_set():
             raise engine.RenderCancelled('Preview seek cancelled.')
 
+    def _resolve_input(self, clip_path, clip_edge):
+        from . import preview_cache
+        if self.pipeline is not None and self._clip_path == clip_path and self._clip_edge == clip_edge:
+            if self._leased_proxy:
+                # Retain the open lease across concurrent cache eviction or Clear.
+                return self.path, True
+            if not (clip_edge and preview_cache.available(clip_path, clip_edge)):
+                return self.path, False
+        self.close()
+        if clip_edge:
+            lease_dir = tempfile.mkdtemp(prefix='clipcanvas-scrub-lease-')
+            leased = preview_cache.lease_available(clip_path, clip_edge, lease_dir)
+            if leased is not None:
+                with self._lock:
+                    self._lease_dir = lease_dir
+                    self._clip_path = clip_path
+                    self._clip_edge = clip_edge
+                    self._leased_proxy = True
+                return leased, True
+            shutil.rmtree(lease_dir, ignore_errors=True)
+        with self._lock:
+            self._clip_path = clip_path
+            self._clip_edge = clip_edge
+            self._leased_proxy = False
+        return clip_path, False
+
     def _decoder(self, path):
         if self.pipeline is not None and self.path == path:
             return self.pipeline, self.sink
-        self.close()
+        if self.pipeline is not None:
+            self.close()
         pipeline = Gst.ElementFactory.make('playbin', None)
         sink = Gst.ElementFactory.make('appsink', None)
         if pipeline is None or sink is None:
@@ -137,9 +177,12 @@ class ScrubSession:
         self._check(cancel)
         if self._source_pts is not None and abs(self._source_pts-at)<.001:
             return self._source_picture
-        # Continue the warm decoder for short forward jumps. Flushing on every
-        # half-second pointer move repeatedly decodes a long GOP from its start.
-        nearby = self._source_pts is not None and 0<=at-self._source_pts<=2
+        # Continue the warm decoder for short forward jumps. Proxies have short
+        # half-second GOPs with zero B-frames, so flushing seeks beat long
+        # sequential decodes beyond ~0.35 s; originals keep a 2 s window to
+        # avoid re-decoding long camera GOPs.
+        nearby_limit = 0.35 if self._leased_proxy else 2.0
+        nearby = self._source_pts is not None and 0 <= at - self._source_pts <= nearby_limit
         if not nearby:
             pipeline.set_state(Gst.State.PAUSED)
             if not pipeline.seek_simple(Gst.Format.TIME, Gst.SeekFlags.FLUSH | Gst.SeekFlags.ACCURATE,
@@ -176,30 +219,39 @@ class ScrubSession:
                 raise engine.RenderError(message.parse_error()[0].message)
         raise engine.RenderError('This clip took too long to seek.')
 
-    def frame(self, project, seconds, cancel=None, preview_edge=0):
+    def frame(self, project, seconds, cancel=None, preview_edge=0, *, auto_proxy=None):
+        use_auto = self.auto_proxy if auto_proxy is None else bool(auto_proxy)
         try:
-            return self._frame(project,seconds,cancel,preview_edge)
+            return self._frame(project, seconds, cancel, preview_edge, auto_proxy=use_auto)
         except engine.RenderCancelled:
             self.close()
             raise
 
-    def _frame(self, project, seconds, cancel=None, preview_edge=0):
+    def _frame(self, project, seconds, cancel=None, preview_edge=0, *, auto_proxy=True):
+        from . import preview_cache
         self._check(cancel)
         fps = project['fps']
         seconds = max(0, min(float(seconds), model.project_duration(project)-1/fps))
         seconds = math.ceil(seconds*fps-1e-7)/fps
-        active = [(clip, row) for clip, row in zip(project['clips'], model.timeline(project))
+        rows = model.timeline(project)
+        output_edge, proxy_policy = preview_cache.resolve_playback_profile(
+            project, seconds, preview_edge, rows=rows, auto_enabled=auto_proxy,
+        )
+        active = [(clip, row) for clip, row in zip(project['clips'], rows)
                   if row['start'] <= seconds < row['start']+row['duration']]
         video_overlay = any(item.get('kind') == 'video' and item['start'] <= seconds < item['end']
                             for item in project.get('layers', []))
         if (len(active) != 1 or video_overlay or model.is_image(active[0][0])
                 or watermark.active(active[0][0]) or color_grading.crayon_active(active[0][0])):
             self.last_backend = 'composition'
-            return engine.preview_frame(project, seconds, cancel, preview_edge)
+            result = engine.preview_frame(project, seconds, cancel, preview_edge, auto_proxy=auto_proxy)
+            self.last_used_proxy = bool(result.get('used_proxy', False))
+            return result
         clip, row = active[0]
-        width, height = engine.preview_dimensions(project, preview_edge)
+        width, height = engine.preview_dimensions(project, output_edge)
         surface = cairo.ImageSurface(cairo.FORMAT_RGB24, width, height)
         cr = cairo.Context(surface)
+        used_proxy = False
         if model.is_card(clip):
             cr.set_source_rgb(*visuals.graded_rgb(clip)); cr.paint()
         else:
@@ -208,18 +260,22 @@ class ScrubSession:
             # composition renderer rather than guessing at display geometry.
             if metadata['sample_aspect_ratio'] != 1:
                 self.last_backend = 'composition'
-                return engine.preview_frame(project, seconds, cancel, preview_edge)
+                result = engine.preview_frame(project, seconds, cancel, preview_edge, auto_proxy=auto_proxy)
+                self.last_used_proxy = bool(result.get('used_proxy', False))
+                return result
             source_at = clip.get('in', 0)+(seconds-row['start'])*clip.get('speed', 1)
             source_at = min(source_at, clip['out']-1/max(1, metadata['fps']))
             try:
-                from . import preview_cache
-                path = preview_cache.available(clip['path'], preview_edge) or clip['path']
+                clip_edge = proxy_policy.edge_for_clip(clip, metadata=metadata)
+                path, used_proxy = self._resolve_input(clip['path'], clip_edge)
                 pixbuf = self._picture(path, source_at, cancel)
             except engine.RenderCancelled:
                 raise
             except Exception:
                 self.close(); self.last_backend = 'composition'
-                return engine.preview_frame(project, seconds, cancel, preview_edge)
+                result = engine.preview_frame(project, seconds, cancel, preview_edge, auto_proxy=auto_proxy)
+                self.last_used_proxy = bool(result.get('used_proxy', False))
+                return result
             pixbuf = visuals.graded_picture(pixbuf, clip)
             rotation = {90: GdkPixbuf.PixbufRotation.CLOCKWISE,
                         180: GdkPixbuf.PixbufRotation.UPSIDEDOWN,
@@ -247,5 +303,6 @@ class ScrubSession:
         self._check(cancel)
         picture = Gdk.pixbuf_get_from_surface(surface, 0, 0, width, height)
         self.last_backend = 'native'
+        self.last_used_proxy = bool(used_proxy)
         return {'pixels': bytes(picture.get_pixels()), 'width': width, 'height': height,
-                'stride': picture.get_rowstride(), 'position': seconds}
+                'stride': picture.get_rowstride(), 'position': seconds, 'used_proxy': bool(used_proxy)}

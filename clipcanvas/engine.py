@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import queue
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -146,11 +147,35 @@ def _probe_cached(path, size, mtime):
         sar = _fraction(str(video.get("sample_aspect_ratio", "1:1")).replace(":", "/")) or 1
         format_name = data.get('format', {}).get('format_name', '')
         pcm_codecs = ('pcm_u8', 'pcm_s16le', 'pcm_s24le', 'pcm_s32le', 'pcm_f32le', 'pcm_f64le')
+        bit_rate = 0
+        for raw_rate in (video.get("bit_rate"), data.get("format", {}).get("bit_rate")):
+            try:
+                parsed_rate = int(raw_rate)
+                if parsed_rate > 0:
+                    bit_rate = parsed_rate
+                    break
+            except (ValueError, TypeError):
+                pass
+        video_start_time = 0.0
+        try:
+            raw_start = float(video.get("start_time", 0.0))
+            if math.isfinite(raw_start):
+                video_start_time = raw_start
+        except (ValueError, TypeError):
+            pass
         return {"duration": max(durations), "width": width, "height": height,
                 "has_audio": bool(audios), "has_video": bool(videos),
                 "fps": _fraction(video.get("avg_frame_rate", "0/1")) or _fraction(video.get("r_frame_rate", "0/1")),
+                "r_frame_rate": _fraction(video.get("r_frame_rate", "0/1")),
                 "video_index": video.get("index", 0),
+                "video_codec": str(video.get("codec_name", "")).lower(),
+                "bit_rate": bit_rate,
+                "pix_fmt": str(video.get("pix_fmt", "")).lower(),
                 "color_range": video.get("color_range", "unknown"),
+                "color_space": video.get("color_space", "unknown"),
+                "color_transfer": video.get("color_transfer", "unknown"),
+                "color_primaries": video.get("color_primaries", "unknown"),
+                "video_start_time": video_start_time,
                 "audio_index": audios[0].get("index", 0) if audios else None,
                 "audio_sample_rate": int(audios[0].get("sample_rate", 48000)) if audios else 0,
                 "audio_channels": int(audios[0].get("channels", 1)) if audios else 0,
@@ -302,6 +327,15 @@ def _continuous_audio(tracks):
 def _stop(process, *, immediate=False):
     if process.poll() is not None:
         return
+    # Resume a suspended background encoder before signalling exit so SIGTERM is delivered immediately.
+    if hasattr(signal, 'SIGCONT'):
+        try:
+            if getattr(process, '_clipcanvas_group', False):
+                os.killpg(process.pid, signal.SIGCONT)
+            else:
+                process.send_signal(signal.SIGCONT)
+        except OSError:
+            pass
     # A discarded live pipe has no file trailer to preserve. FFmpeg may block
     # flushing that pipe after SIGTERM while its paused consumer has stopped
     # reading. Kill/reap it directly so rapid seeks do not leave stale decoders.
@@ -317,16 +351,21 @@ def _stop(process, *, immediate=False):
         process.wait()
 
 
-def _execute(arguments, seconds, progress, cancel, log_path, *, background=False):
+def _execute(arguments, seconds, progress, cancel, log_path, *, background=False, on_process=None):
     binary, env = _tool("ffmpeg")
     if cancel is not None and cancel.is_set():
         raise RenderCancelled("Export cancelled.")
     command = [binary] + arguments
     nice = shutil.which('nice') if background else None
     if nice:command = [nice, '-n', '10'] + command
+    use_group = bool(on_process and os.name == 'posix')
     with open(log_path, "wb") as log:
         process = subprocess.Popen(command, stdout=subprocess.PIPE,
-                                   stderr=log, stdin=subprocess.DEVNULL, env=env)
+                                   stderr=log, stdin=subprocess.DEVNULL, env=env,
+                                   start_new_session=use_group)
+        process._clipcanvas_group = use_group
+        if on_process is not None:
+            on_process(process)
         # Windows selectors cannot watch subprocess pipes. A reader thread also
         # leaves the main worker free to cancel when FFmpeg emits no progress.
         messages = queue.SimpleQueue()
@@ -365,6 +404,8 @@ def _execute(arguments, seconds, progress, cancel, log_path, *, background=False
             _stop(process)
             raise
         finally:
+            if on_process is not None:
+                on_process(None)
             _stop(process)
             reader.join(timeout=3)
             process.stdout.close()
@@ -1031,13 +1072,29 @@ def _graph(project, preview=False, scratch=None, audio_only=False, cancel=None, 
     total = project_duration(project) + origin
     clips = project['clips']
     skip=0
+    exact_pts_seek=False
+    first_source_fps=fps
     if not audio_only and picture_start is not None:
         limit=max(0,rows[0]['duration']-rows[0]['overlap']-2/fps)
         from fractions import Fraction
-        source_fps=fps if is_still(clips[0]) else probe(clips[0]['path'])['fps']
+        first_meta = None if is_still(clips[0]) else probe(clips[0]['path'])
+        source_fps = fps if first_meta is None else first_meta['fps']
+        first_source_fps = source_fps
         ratio=Fraction(source_fps/fps*clips[0].get('speed',1)).limit_denominator(10000)
         frames=ratio.denominator
-        skip=math.floor(max(0,min(limit,picture_start-origin-2/fps))*fps/frames)*frames/fps
+        if frames <= max(1, round(fps * 2)):
+            skip=math.floor(max(0,min(limit,picture_start-origin-2/fps))*fps/frames)*frames/fps
+        elif (first_meta is not None
+              and abs(float(first_meta.get('video_start_time', 0.0))) < 0.005
+              and (not first_meta.get('r_frame_rate')
+                   or abs(first_meta['r_frame_rate'] - source_fps) / max(first_meta['r_frame_rate'], source_fps) <= 0.02)):
+            # Mismatched fractional/PAL/NTSC rates (e.g. 25 fps on 59.94 fps) can
+            # have an LCM period of 30-40 s. Seek to an exact project frame grid
+            # point and align PTS to the clip's true first-frame offset instead.
+            pad = max(2 / fps, 2 / max(1.0, source_fps))
+            skip_frames = math.floor(max(0, min(limit, picture_start - origin - pad)) * fps)
+            skip = skip_frames / fps
+            exact_pts_seek = skip > 0
     for index, clip in enumerate(clips):
         duration = clip_duration(clip)
         speed = clip.get("speed", 1)
@@ -1122,8 +1179,15 @@ def _graph(project, preview=False, scratch=None, audio_only=False, cancel=None, 
         if clip.get('watermark_region') and not audio_only:
             repair.extend(watermark.region_filters(clip['watermark_region'], metadata))
         preparation = _with_grading(repair, framing, clip, scratch, f'cg{index}_')
+        if index == 0 and exact_pts_seek:
+            clip_in = float(clip.get('in', 0))
+            t0_src = math.ceil(clip_in * first_source_fps - 1e-6) / first_source_fps
+            start_offset = max(0.0, t0_src - clip_in)
+            pts_filter = f"setpts=(PTS-{_fmt(start_offset)}/TB)/{_fmt(speed)}"
+        else:
+            pts_filter = f"setpts=(PTS-STARTPTS)/{_fmt(speed)}"
         picture = [f"[{video_input}:{picture_index}]{preparation}", "setsar=1", "format=yuv420p",
-                   f"setpts=(PTS-STARTPTS)/{_fmt(speed)}", f"tpad=stop_mode=clone:stop_duration={_fmt(remaining)}",
+                   pts_filter, f"tpad=stop_mode=clone:stop_duration={_fmt(remaining)}",
                    f"trim=duration={_fmt(remaining)}", f"fps={_fmt(fps)}", "settb=AVTB"]
         picture_fade_in = min(float(clip.get("video_fade_in", 0)), duration)
         picture_fade_out = min(float(clip.get("video_fade_out", 0)), duration)
@@ -1248,7 +1312,7 @@ def _graph(project, preview=False, scratch=None, audio_only=False, cancel=None, 
     return args, ";\n".join(filters), total
 
 
-def preview_frame(project, seconds, cancel=None, preview_edge=640):
+def preview_frame(project, seconds, cancel=None, preview_edge=640, *, auto_proxy=True):
     """Read one composed RGB frame for interactive, silent playhead dragging.
 
     Seek into the active source at aligned source/composition frame boundaries,
@@ -1267,6 +1331,10 @@ def preview_frame(project, seconds, cancel=None, preview_edge=640):
     # Include cues/overlays entering on that frame, even just after the pointer.
     seconds = math.ceil(seconds*project['fps']-1e-7)/project['fps']
     all_rows = timeline(project)
+    from . import preview_cache
+    output_edge, proxy_policy = preview_cache.resolve_playback_profile(
+        project, seconds, preview_edge, rows=all_rows, auto_enabled=auto_proxy,
+    )
     active = [(i, row) for i, row in enumerate(all_rows)
               if row['start'] <= seconds < row['start']+row['duration']]
     first_idx, origin = active[0][0], active[0][1]['start']
@@ -1279,17 +1347,18 @@ def preview_frame(project, seconds, cancel=None, preview_edge=640):
     project['audio'] = []
     for group in ('layers', 'captions'):
         project[group] = [item for item in project[group] if item['start'] <= seconds < item['end']]
-    width, height = preview_dimensions(project, preview_edge)
+    width, height = preview_dimensions(project, output_edge)
     with tempfile.TemporaryDirectory(prefix='clipcanvas-frame-') as scratch:
-        from . import preview_cache
         proxies = {}
         for clip in project['clips']:
             if not is_still(clip):
-                proxy = preview_cache.lease_available(clip['path'], preview_edge, scratch)
-                if proxy:proxies[clip['path']] = proxy
+                edge = proxy_policy.edge_for_clip(clip)
+                if edge:
+                    proxy = preview_cache.lease_available(clip['path'], edge, scratch)
+                    if proxy:proxies[clip['path']] = proxy
         args, graph, _ = _graph(
             project, True, scratch, cancel=cancel, video_only=True,
-            preview_edge=preview_edge, picture_start=seconds, proxies=proxies,
+            preview_edge=output_edge, picture_start=seconds, proxies=proxies,
             clip_origin=origin, window_end=seconds + 2 / project['fps'],
             prepared_layers=True, global_rows=slice_rows,
         )
@@ -1306,17 +1375,18 @@ def preview_frame(project, seconds, cancel=None, preview_edge=640):
         pixels = picture.read_bytes()
         if len(pixels) != width*height*3:
             raise RenderError('Could not read a frame at this timeline position.')
-        return {'pixels': pixels, 'width': width, 'height': height, 'position': seconds}
+        return {'pixels': pixels, 'width': width, 'height': height, 'position': seconds, 'used_proxy': bool(proxies)}
 
 
-def live_stream(project, start=0, cancel=None, preview_edge=640, status=None):
+def live_stream(project, start=0, cancel=None, preview_edge=640, status=None, *,
+                warmup=True, proxy_policy=None, on_proxies=None):
     """Yield a bounded, unencoded Matroska stream for immediate native playback.
 
-    Raw I420 video and stereo PCM retain the export graph's effects/mix. HD/Fast
-    use available cached videos immediately and prepare missing ones in the
-    background for later plays/seeks; audio always reads the originals. The
-    consumer supplies backpressure, so we never generate a whole preview file.
-    Closing the generator or setting cancel stops FFmpeg and removes sprites.
+    Raw I420 video and stereo PCM retain the export graph's effects/mix. Auto/HD/Fast
+    use available cached videos immediately and (when ``warmup`` is True) prepare
+    missing ones in the background for later plays/seeks; audio always reads the
+    originals. The consumer supplies backpressure, so we never generate a whole
+    preview file. Closing the generator or setting cancel stops FFmpeg and removes sprites.
     """
     project = copy.deepcopy(project)
     _source_rate(project)
@@ -1326,22 +1396,34 @@ def live_stream(project, start=0, cancel=None, preview_edge=640, status=None):
         raise RenderError(str(error)) from error
     seconds = project_duration(project)
     start = max(0, min(float(start), max(0, seconds-1/project['fps'])))
-    active = [row for row in timeline(project) if row['start'] <= start < row['start']+row['duration']]
+    rows = timeline(project)
+    active = [row for row in rows if row['start'] <= start < row['start']+row['duration']]
     origin = active[0]['start'] if active else 0
     binary, env = _tool('ffmpeg')
     with tempfile.TemporaryDirectory(prefix='clipcanvas-live-') as scratch:
         from . import preview_cache
+        if proxy_policy is None:
+            output_edge, proxy_policy = preview_cache.resolve_playback_profile(
+                project, start, preview_edge, rows=rows,
+            )
+        else:
+            output_edge = int(proxy_policy.output_edge)
         proxies = {}
-        paths = []
-        if preview_edge:
-            for clip, row in zip(project['clips'], timeline(project)):
-                if is_still(clip) or row['start']+row['duration']<=origin or clip['path'] in paths:continue
-                paths.append(clip['path'])
-                proxy = preview_cache.lease_available(clip['path'], preview_edge, scratch)
+        warmup_targets = []
+        seen_paths = set()
+        for clip, row in zip(project['clips'], rows):
+            if is_still(clip) or row['start']+row['duration']<=origin or clip['path'] in seen_paths:continue
+            seen_paths.add(clip['path'])
+            edge = proxy_policy.edge_for_clip(clip)
+            if edge:
+                warmup_targets.append((clip['path'], edge))
+                proxy = preview_cache.lease_available(clip['path'], edge, scratch)
                 if proxy:proxies[clip['path']] = proxy
-            if status:status('Loading preview…')
+        if on_proxies is not None:
+            on_proxies(bool(proxies))
+        if (output_edge or proxies) and status:status('Loading preview…')
         args, graph, total = _graph(project, True, scratch, cancel=cancel, origin=origin,
-                                    preview_edge=preview_edge, picture_start=start, proxies=proxies)
+                                    preview_edge=output_edge, picture_start=start, proxies=proxies)
         # acrossfade can emit half-second PCM blocks. Packetize without changing
         # samples so clocked audio receives small, regular buffers at every join.
         graph += ';\n[outaudio]asetnsamples=n=1024:p=0[liveaudio]'
@@ -1356,7 +1438,11 @@ def live_stream(project, start=0, cancel=None, preview_edge=640, status=None):
                      '-c:v', 'rawvideo', '-pix_fmt', 'yuv420p', '-threads', '1',
                      '-c:a', 'pcm_s16le', '-ar', '48000', '-ac', '2',
                      '-t', _fmt(seconds-start), '-flush_packets', '1', '-f', 'matroska', 'pipe:1']
-        with preview_cache.PreviewWarmup(paths, preview_edge, cancel), open(Path(scratch)/'ffmpeg.log', 'wb') as log:
+        warmup_paths = [p for p, _ in warmup_targets] if (warmup and preview_edge != 'auto') else []
+        warmup_ctx = (preview_cache.PreviewWarmup(warmup_paths, output_edge, cancel)
+                      if warmup and preview_edge != 'auto'
+                      else preview_cache.PreviewWarmup(warmup_targets if warmup else [], None, cancel))
+        with warmup_ctx, open(Path(scratch)/'ffmpeg.log', 'wb') as log:
             process = subprocess.Popen(arguments, stdout=subprocess.PIPE, stderr=log,
                                        stdin=subprocess.DEVNULL, env=env)
             # Reading stdout can block before the first frame or on damaged
@@ -1505,8 +1591,19 @@ def render(project, output, preview=False, progress=None, cancel=None, quality="
     handle, temporary = tempfile.mkstemp(prefix=".clipcanvas-", suffix=".mkv" if lossless else ".mp4", dir=str(output.parent))
     os.close(handle)
     try:
+        render_preview_edge = preview_edge
+        if preview and preview_edge == 'auto':
+            from . import preview_cache
+            edges = []
+            for clip in project['clips']:
+                if not is_still(clip) and not watermark.active(clip):
+                    edges.append(preview_cache.target_edge(probe(clip['path'])))
+            nonzero = [edge for edge in edges if edge > 0]
+            render_preview_edge = max(nonzero) if nonzero else 0
+        elif not preview:
+            render_preview_edge = 0
         with tempfile.TemporaryDirectory(prefix="clipcanvas-render-") as scratch:
-            input_args, graph, seconds = _graph(project, preview, scratch=scratch, cancel=cancel, preview_edge=preview_edge)
+            input_args, graph, seconds = _graph(project, preview, scratch=scratch, cancel=cancel, preview_edge=render_preview_edge)
             graph_path = Path(scratch) / "filters.txt"
             graph_path.write_text(graph, encoding="utf-8")
             device = None
