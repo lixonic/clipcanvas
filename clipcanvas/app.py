@@ -1380,8 +1380,8 @@ class ClipCanvasWindow(Gtk.Window):
 
     def remember_workspace_positions(self):
         for pane in (self.workspace, self.body, self.portrait_split, self.portrait_body):
-            if pane.get_mapped() and all(child and child.get_visible()
-                                        for child in (pane.get_child1(), pane.get_child2())):
+            if (pane.get_mapped() and pane.get_allocated_width() > 1 and pane.get_allocated_height() > 1
+                    and all(child and child.get_visible() for child in (pane.get_child1(), pane.get_child2()))):
                 self._workspace_positions[pane] = pane.get_position()
 
     def apply_workspace_positions(self):
@@ -1467,8 +1467,11 @@ class ClipCanvasWindow(Gtk.Window):
         self.restore_workspace_view(scroll, focus, expanded['pan'] if expanded is not None else None)
 
     def use_project_workspace(self):
-        mode = self.preferences.get('portrait_workspace') if self.project['height'] > self.project['width'] else None
-        self.set_workspace('portrait' if mode == 'portrait' else 'standard')
+        width, height = self.project['width'], self.project['height']
+        mode = self.preferences.get('portrait_workspace') if height > width else None
+        if mode not in ('standard', 'portrait'):
+            mode = 'portrait' if width * 16 == height * 9 else 'standard'
+        self.set_workspace(mode)
         self.cancel_workspace_restore()
 
     def toggle_expanded_preview(self):

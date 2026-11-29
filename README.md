@@ -55,7 +55,7 @@ To uninstall later, use Ubuntu's app manager or run `sudo apt remove clipcanvas`
    Drag audio clips across lanes or drag their waveform fade handles. Right-click any audio or video clip for **Audio → Volume and fades…**, **Extract audio**, or **Voice effects…**.
 6. **Preview & export**
    Press **Space** to play/pause or drag the playhead to scrub. Switch the preview selector above the canvas between **Full resolution**, **HD preview**, and **Fast preview** as needed—exports always render from your original files at full canvas resolution. Click **Export** to save an **MP4** or **Lossless master MKV**.
-   Choose **Expand preview** beside **Fit** to inspect the whole frame with a seek bar. Press **Esc** or choose **Restore layout** to return to editing. For a full-height viewer beside the timeline, open the project menu and choose **Workspace → Portrait**.
+   Choose **Expand preview** beside **Fit** to inspect the whole frame with a seek bar. Press **Esc** or choose **Restore layout** to return to editing. New and reopened 9:16 projects default to the full-height **Portrait** workspace. Change it under **Workspace** in the project menu.
 
 ---
 

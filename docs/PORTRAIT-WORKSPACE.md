@@ -11,7 +11,7 @@
 
 ## Stage 2 — Portrait workspace for editing
 
-Offer **Workspace → Standard / Portrait** in the editor menu. Keep Standard as the initial layout. Remember the user's explicit choice for portrait projects in application preferences. Landscape and square projects continue to open in Standard by default. Expanded preview remains temporary and restores whichever layout launched it.
+Offer **Workspace → Standard / Portrait** in the editor menu. New and reopened 9:16 projects default to Portrait. Other aspect ratios default to Standard. An explicit workspace choice on a portrait project takes precedence the next time a portrait project opens. Expanded preview remains temporary and restores whichever layout launched it.
 
 ```text
 ┌─────────────────────────────────┬──────────────────────┐

@@ -396,6 +396,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         w = ClipCanvasWindow(recovery_dir=self.fixtures.root/'expanded-preview')
         try:
             w.start_project(180, 320)
+            w.workspace_items['standard'].set_active(True)
             w.project['clips'] = [model.new_card(duration=60)]
             w.changed()
             w.select('clips', 0, seek=False, reveal=False)
@@ -457,6 +458,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         try:
             w.resize(1366, 768)
             w.start_project(180, 320)
+            w.workspace_items['standard'].set_active(True)
             w.project['clips'] = [model.new_card(duration=4), model.new_card(duration=6)]
             w.changed()
             self.pump(lambda: w.canvas.get_mapped() and w.canvas.get_allocated_width() > 320)
@@ -470,6 +472,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                 stream, at = canvas._live, w.playhead
                 w.workspace_items['portrait'].set_active(True)
                 self.pump(lambda: (canvas._view_rect()[3] > standard_height
+                                   and w.portrait_split.get_position() > 0
                                    and w.playhead > at and not w._workspace_restore_id))
                 self.assertIs(canvas._live, stream)
                 w.toggle_play()
@@ -521,6 +524,26 @@ class DesktopWorkflowTests(unittest.TestCase):
             self.assertEqual(w.workspace_mode, 'standard')
             self.assertIsNone(w._expanded_view)
             self.assertEqual(w.preferences.get('portrait_workspace'), 'portrait')
+        finally:
+            w.cleanup(); w.destroy()
+            while Gtk.events_pending(): Gtk.main_iteration_do(False)
+
+    def test_reel_projects_default_to_portrait_and_honor_standard_preference(self):
+        w = ClipCanvasWindow(recovery_dir=self.fixtures.root/'reel-workspace-default')
+        try:
+            path = self.fixtures.root/'reel-default.clip'
+            model.save_project(model.new_project(720, 1280), path)
+            w.start_project(1080, 1920)
+            self.assertIs(w.viewer.get_parent(), w.portrait_split)
+            self.assertIsNone(w.preferences.get('portrait_workspace'))
+            w.start_project(1080, 1080)
+            self.assertEqual(w.workspace_mode, 'standard')
+            w.open_project(str(path))
+            self.assertEqual(w.workspace_mode, 'portrait')
+            w.workspace_items['standard'].set_active(True)
+            w.open_project(str(path))
+            self.assertEqual(w.workspace_mode, 'standard')
+            self.assertEqual(w.preferences.get('portrait_workspace'), 'standard')
         finally:
             w.cleanup(); w.destroy()
             while Gtk.events_pending(): Gtk.main_iteration_do(False)
