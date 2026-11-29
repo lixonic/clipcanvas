@@ -369,7 +369,7 @@ def _audio_preroll(item):
     if audio_effects.active(item):
         cfg = audio_effects.settings(item)
         if any(cfg[key] for key in ('highpass_hz', 'lowpass_hz', 'bass_db', 'treble_db')):
-            preroll += 0.1
+            preroll += 0.2
         if cfg['compressor_enabled']:
             preroll += (cfg['compressor_attack_ms'] + cfg['compressor_release_ms'] * 2.0) / 1000.0 + 0.25
         if cfg['echo_enabled'] and cfg['echo_level'] > 0:
@@ -434,13 +434,12 @@ def _build_audio_window_graph(project, rows, merged_tracks, total, s0, s1, scrat
             if local_idx == 0 and c_time < mix_t0:
                 local_offset = mix_t0 - c_time
                 preroll = _audio_preroll(clip)
-                fade_in_max = max(float(clip.get('fade_in', 0)), float(clip.get('transition_fade_in', 0)))
                 # Don't seek past the start of an outgoing acrossfade.
                 safe_limit = max(0.0, duration - row['overlap'] - 0.5)
                 if not model.is_still(clip) and clip.get('volume', 1) > 0:
                     metadata = engine.probe(clip['path'])
                     if (metadata['has_audio'] and metadata.get('format_name') != 'wav'
-                            and local_offset > max(preroll, fade_in_max) + 1.5
+                            and local_offset > preroll + 1.5
                             and local_offset - preroll <= safe_limit):
                         seek_out = math.floor((local_offset - preroll) * RATE / 1024) * 1024 / RATE if abs(speed - 1.0) <= 1e-6 else local_offset - preroll
                 elif model.is_still(clip) or clip.get('volume', 1) <= 0:
@@ -523,27 +522,31 @@ def _build_audio_window_graph(project, rows, merged_tracks, total, s0, s1, scrat
         audible_length = max(0.0, min(length, total - t_start))
         local_offset = max(0.0, mix_t0 - t_start)
         preroll = _audio_preroll(track)
-        fade_in_max = max(float(track.get('fade_in', 0)), float(track.get('transition_fade_in', 0)))
         seek_out = 0.0
+        wav_src_delta = None
         is_wav = metadata.get('format_name') == 'wav'
         source_rate = metadata['audio_sample_rate']
-        if (is_wav and metadata.get('wav_pcm_seekable') and speed == 1
-                and not audio_effects.active(track) and local_offset > preroll + 1.5):
-            # Start on a sample shared by the source and output clocks to
-            # preserve resampling phase relative to the original trim.
-            step = RATE // math.gcd(source_rate, RATE)
-            seek_out = math.floor((local_offset - preroll) * RATE / step) * step / RATE
-        elif not is_wav and local_offset > max(preroll, fade_in_max) + 1.5:
+        if is_wav and metadata.get('wav_pcm_seekable') and source_rate > 0 and local_offset > preroll + 1.5:
+            if abs(speed - 1.0) <= 1e-6:
+                # Start on a sample shared by the source and output clocks to
+                # preserve resampling phase relative to the original trim.
+                step = RATE // math.gcd(source_rate, RATE)
+                seek_out = math.floor((local_offset - preroll) * RATE / step) * step / RATE
+                wav_src_delta = round(seek_out * source_rate)
+            else:
+                wav_src_delta = math.floor((local_offset - preroll) * speed * source_rate)
+                seek_out = wav_src_delta / (speed * source_rate)
+        elif not is_wav and local_offset > preroll + 1.5:
             seek_out = math.floor((local_offset - preroll) * RATE / 1024) * 1024 / RATE if abs(speed - 1.0) <= 1e-6 else local_offset - preroll
 
         eff_start = t_start + seek_out
         needed_timeline = max(0.05, (t1 - eff_start) + 0.5)
         input_idx = args.count('-i')
         if seek_out > 0:
-            source_in = track.get('in', 0.0) + seek_out * speed
-            if is_wav:
-                source_in = (round(track.get('in', 0.0) * source_rate)
-                             + round(seek_out * source_rate)) / source_rate
+            if is_wav and wav_src_delta is not None:
+                source_in = (round(track.get('in', 0.0) * source_rate) + wav_src_delta) / source_rate
+            else:
+                source_in = track.get('in', 0.0) + seek_out * speed
             read_dur = min(track['out'] - source_in, needed_timeline * speed)
             args += ['-threads', '1', '-vn', '-ss', engine._fmt(source_in),
                      '-t', engine._fmt(max(0.01, read_dur)), '-i', track['path']]

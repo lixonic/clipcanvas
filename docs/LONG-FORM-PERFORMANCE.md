@@ -114,3 +114,12 @@ under an address-space limit. A second run peaked at about 1.51 GiB resident
 memory and had 1,486 threads at one sample before it was stopped. Export
 capacity at the new clip limit still depends on the material and machine.
 Bounded export needs separate implementation and validation.
+
+### Audit follow-ups (WAV seeking with effects & end-to-end telemetry)
+
+- **Validated PCM WAV seeking with voice effects, speed and trimmed inputs (`engine.py`, `lazy_preview.py`):** Removed the restriction that disabled WAV seeking whenever voice effects or speed changes were active (reusing filter-aware `_audio_preroll()` and exact sample-clock alignment), removed the leftover `fade_in_max` seek guard now that `_shifted_audio_fades()` evaluates fade envelopes at original timestamps, and enabled sample-accurate `-ss` seeking in `engine._audio_input()` for validated PCM WAVs (keeping the decode-from-zero fallback for stale headers).
+  - **Measured minute-179 WAV narration seek (10,800 s / 48 kHz mono 16-bit PCM WAV at `2:59:00`):** `219.5 ms` first PCM clean, `137.5 ms` first PCM with voice gain + highpass + echo + compressor + fades.
+- **Separated end-to-end telemetry (`live_player.py`, `player.py`):**
+  - `VideoCanvas` now records `first_gtk_handoff_ms` / `frames_handed_off` in `_deliver_frame()` separately from `first_gtk_paint_ms` / `frames_painted` (and `first_gtk_frame_ms` / `frames_presented`) recorded only after `cr.paint()` completes in `_draw()`.
+  - `StreamPlayer` now records `first_audio_produced_ms`, `first_audio_pushed_ms` (after A/V pacing), and `first_audio_sink_ms` (also exposed as `first_audio_ms`) via a one-shot GStreamer pad probe on the terminal audio sink on both windowed and continuous routes.
+  - `StreamPlayer.stop()` records `stop_request_ms`, while `worker_exit_ms` (also exposed as `stop_ms`) and `CLIPCANVAS_PERF_LOG` flushing wait until `_feed()` finishes reaping all child processes and temporary directories.

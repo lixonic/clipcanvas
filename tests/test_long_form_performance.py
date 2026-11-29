@@ -202,11 +202,12 @@ class LongFormPerformanceTests(unittest.TestCase):
                     item = model.new_audio(self.v_long)
                     item['transition_fade_out'] = 14.0
                     project['audio'] = [item]
+                item['fade_in'] = 18.0
                 item['fade_out'] = 16.0
                 engine._source_rate(project)
                 self.assertTrue(lazy_preview.supported(project))
                 _, reference = self._reference_streams(project, 'long_fade')
-                for start in (0.0, 22.0):
+                for start in (0.0, 10.0, 22.0):
                     with self.subTest(start=start):
                         actual = b''.join(lazy_preview.audio(project, start, threading.Event()))
                         expected = reference[round(start * lazy_preview.RATE) * 4:]
@@ -277,7 +278,9 @@ class LongFormPerformanceTests(unittest.TestCase):
             try:
                 deadline = time.monotonic() + 10
                 context = GLib.MainContext.default()
-                while time.monotonic() < deadline and not pictures and not errors:
+                while (time.monotonic() < deadline
+                       and not (pictures and player.metrics.first_audio_sink_ms is not None)
+                       and not errors):
                     while context.pending():
                         context.iteration(False)
                     time.sleep(0.005)
@@ -292,10 +295,136 @@ class LongFormPerformanceTests(unittest.TestCase):
         self.assertIsNotNone(snap['first_picture_ms'])
         self.assertIsNotNone(snap['first_video_prep_ms'])
         self.assertIsNotNone(snap['first_video_ffmpeg_ms'])
+        self.assertIsNotNone(snap['first_audio_produced_ms'])
+        self.assertIsNotNone(snap['first_audio_pushed_ms'])
+        self.assertIsNotNone(snap['first_audio_sink_ms'])
+        self.assertEqual(snap['first_audio_ms'], snap['first_audio_sink_ms'])
+        self.assertGreaterEqual(snap['first_audio_pushed_ms'], snap['first_audio_produced_ms'])
+        self.assertGreaterEqual(snap['first_audio_sink_ms'], snap['first_audio_pushed_ms'])
+        self.assertIsNotNone(snap['stop_request_ms'])
+        self.assertIsNotNone(snap['worker_exit_ms'])
         self.assertIsNotNone(snap['stop_ms'])
+        self.assertGreaterEqual(snap['stop_ms'], snap['stop_request_ms'])
         self.assertTrue(log_path.is_file())
         logged = json.loads(log_path.read_text(encoding='utf-8').splitlines()[-1])
         self.assertEqual(logged['route'], 'windowed')
+        self.assertIsNotNone(logged['worker_exit_ms'])
+        self.assertEqual(logged['first_audio_ms'], logged['first_audio_sink_ms'])
+
+    def test_telemetry_separates_gtk_handoff_paint_audio_sink_and_worker_exit(self):
+        from clipcanvas.player import VideoCanvas
+        # 1. Verify GTK handoff vs actual Cairo paint separation on VideoCanvas.
+        canvas = VideoCanvas()
+        try:
+            p_short = model.new_project(160, 90)
+            p_short['clips'] = [model.new_card('#336699', 1.5)]
+            log_cont = self.root / 'perf-cont.jsonl'
+            description = live_player.pipeline_description
+            with mock.patch.dict(os.environ, {'CLIPCANVAS_PERF_LOG': str(log_cont)}), \
+                 mock.patch.object(live_player, 'pipeline_description', side_effect=lambda: description('fakesink sync=true')):
+                canvas.load_project(p_short, 0.0, autoplay=True)
+                player = canvas._live
+                self.assertEqual(player.metrics.route, 'continuous')
+                deadline = time.monotonic() + 10.0
+                context = GLib.MainContext.default()
+                while time.monotonic() < deadline and player.metrics.first_picture_ms is None:
+                    while context.pending():
+                        context.iteration(False)
+                    time.sleep(0.005)
+                canvas._deliver_frame()
+                snap_before = player.metrics.snapshot()
+                self.assertIsNotNone(snap_before['first_gtk_handoff_ms'])
+                self.assertEqual(snap_before['frames_handed_off'], 1)
+                self.assertIsNone(snap_before['first_gtk_paint_ms'])
+                self.assertIsNone(snap_before['first_gtk_frame_ms'])
+                self.assertEqual(snap_before['frames_painted'], 0)
+                # Paint onto a Cairo surface; only now should paint metrics advance.
+                surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 320, 180)
+                alloc = Gdk.Rectangle()
+                alloc.x, alloc.y, alloc.width, alloc.height = 0, 0, 320, 180
+                with mock.patch.object(canvas, 'get_allocation', return_value=alloc):
+                    canvas._draw(canvas, cairo.Context(surface))
+                    snap_after = player.metrics.snapshot()
+                    self.assertIsNotNone(snap_after['first_gtk_paint_ms'])
+                    self.assertEqual(snap_after['first_gtk_frame_ms'], snap_after['first_gtk_paint_ms'])
+                    self.assertGreaterEqual(snap_after['first_gtk_paint_ms'], snap_after['first_gtk_handoff_ms'])
+                    self.assertEqual(snap_after['frames_painted'], 1)
+                    # Redrawing the identical frame must not double-count painted frames.
+                    canvas._draw(canvas, cairo.Context(surface))
+                    self.assertEqual(player.metrics.snapshot()['frames_painted'], 1)
+                # Continuous route also captures true audio-sink arrival via pad probe.
+                deadline = time.monotonic() + 10.0
+                while time.monotonic() < deadline and player.metrics.first_audio_sink_ms is None:
+                    while context.pending():
+                        context.iteration(False)
+                    time.sleep(0.005)
+                self.assertIsNotNone(player.metrics.snapshot()['first_audio_sink_ms'])
+                canvas.stop()
+                player.thread.join(5)
+                self.assertFalse(player.thread.is_alive())
+                self.assertTrue(log_cont.is_file())
+        finally:
+            canvas.destroy()
+
+        # 2. Verify stop_ms & log flush wait for actual worker cleanup completion.
+        p_win = model.new_project(160, 90)
+        p_win['fps'] = 24.0
+        p_win['clips'] = [model.new_card('#112233', 2.0) for _ in range(4)]
+        frame_bytes = 160 * 90 * 3 // 2
+        cleanup_gate = threading.Event()
+        cleanup_started = threading.Event()
+        log_stop = self.root / 'perf-stop.jsonl'
+
+        def slow_cleanup_video(project, start, edge, cancel, metrics=None):
+            try:
+                while not cancel.is_set():
+                    yield bytes(frame_bytes)
+                    time.sleep(0.01)
+            finally:
+                cleanup_started.set()
+                cleanup_gate.wait(2.0)
+
+        def simple_audio(project, start, cancel, metrics=None):
+            while not cancel.is_set():
+                yield bytes(4096)
+                time.sleep(0.005)
+
+        description = live_player.pipeline_description
+        with mock.patch.dict(os.environ, {'CLIPCANVAS_PERF_LOG': str(log_stop)}), \
+             mock.patch.object(lazy_preview, 'video', side_effect=slow_cleanup_video), \
+             mock.patch.object(lazy_preview, 'audio', side_effect=simple_audio), \
+             mock.patch.object(live_player, 'pipeline_description', side_effect=lambda: description('fakesink sync=true')):
+            player = live_player.StreamPlayer(
+                p_win, 0.0, True, lambda _: Gst.FlowReturn.OK, lambda _: None, lambda: None, preview_edge=0,
+            )
+            try:
+                deadline = time.monotonic() + 5.0
+                context = GLib.MainContext.default()
+                while time.monotonic() < deadline and player.metrics.first_picture_ms is None:
+                    while context.pending():
+                        context.iteration(False)
+                    time.sleep(0.005)
+                player.stop()
+                self.assertTrue(cleanup_started.wait(3.0))
+                # Stop request finished quickly, but worker has not exited yet -> no premature flush.
+                mid = player.metrics.snapshot()
+                self.assertIsNotNone(mid['stop_request_ms'])
+                self.assertIsNone(mid['worker_exit_ms'])
+                self.assertFalse(log_stop.exists())
+                time.sleep(0.08)
+                cleanup_gate.set()
+                player.thread.join(5)
+                done = player.metrics.snapshot()
+                self.assertIsNotNone(done['worker_exit_ms'])
+                self.assertGreater(done['worker_exit_ms'], done['stop_request_ms'] + 40.0)
+                self.assertEqual(done['stop_ms'], done['worker_exit_ms'])
+                self.assertTrue(log_stop.is_file())
+                logged = json.loads(log_stop.read_text(encoding='utf-8').splitlines()[-1])
+                self.assertEqual(logged['worker_exit_ms'], done['worker_exit_ms'])
+            finally:
+                cleanup_gate.set()
+                player.stop()
+                player.thread.join(5)
 
     def test_i420_row_packer_matches_reference_stride_alignment(self):
         width, height = 180, 100  # 180 % 8 == 4 -> needs chroma padding

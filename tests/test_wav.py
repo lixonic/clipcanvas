@@ -102,6 +102,74 @@ class WavSoundtrackTests(unittest.TestCase):
                 self.assertNotIn('-ss', args)
                 self.assertEqual(b''.join(lazy_preview.audio(project, start, threading.Event())), expected)
 
+    def test_windowed_wav_seek_with_voice_effects_speed_and_audio_input(self):
+        for rate in (44100, 48000):
+            with self.subTest(rate=rate):
+                source = self.root / f'narr-fx-{rate}.wav'
+                subprocess.run([
+                    self.ffmpeg, '-v', 'error', '-f', 'lavfi', '-i',
+                    f'aevalsrc=0.25*(1+0.5*sin(2*PI*3*t))*sin(2*PI*300*t)+0.1*sin(2*PI*1200*t):s={rate}:d=24',
+                    '-c:a', 'pcm_s24le', str(source),
+                ], env=self.env, check=True)
+                project = model.new_project(160, 90)
+                project['clips'] = [model.new_card(duration=23)]
+                track = model.new_audio(source)
+                track.update({
+                    'in': 0.071275, 'start': 0.137, 'fade_in': 12.0, 'fade_out': 6.0,
+                    'audio_effects': {
+                        'enabled': True, 'gain_db': 4.0, 'bass_db': 3.0, 'highpass_hz': 90.0,
+                        'echo_enabled': True, 'echo_delay_ms': 150.0, 'echo_level': 0.25, 'echo_repeats': 2,
+                        'compressor_enabled': True, 'compressor_threshold_db': -18.0, 'compressor_ratio': 3.0,
+                    },
+                })
+                project['audio'] = [track]
+                reference = subprocess.check_output([
+                    self.ffmpeg, '-v', 'error', '-i', 'pipe:0', '-vn',
+                    '-f', 's16le', 'pipe:1',
+                ], input=b''.join(engine.live_stream(project, preview_edge=0)), env=self.env)
+
+                start = 19.25
+                start_sample = round(start * lazy_preview.RATE)
+                rows = model.timeline(project)
+                args, _ = lazy_preview._build_audio_window_graph(
+                    project, rows, [track], 23, start_sample, 23 * lazy_preview.RATE,
+                    self.root, threading.Event(),
+                )
+                self.assertIn('-ss', args)
+                self.assertGreater(float(args[args.index('-ss') + 1]), 16.0)
+                result = b''.join(lazy_preview.audio(project, start, threading.Event()))
+                expected = reference[start_sample * lazy_preview.BYTES_PER_SAMPLE_FRAME:]
+                self.assert_pcm_matches(result, expected)
+
+                # Speed-adjusted seekable PCM WAVs should also seek directly.
+                fast_track = dict(track, speed=1.5, audio_effects={'enabled': False}, fade_in=0.0, fade_out=4.0)
+                fast_proj = dict(project, clips=[model.new_card(duration=15)], audio=[fast_track])
+                fast_start = 12.0
+                fast_s0 = round(fast_start * lazy_preview.RATE)
+                fast_args, _ = lazy_preview._build_audio_window_graph(
+                    fast_proj, model.timeline(fast_proj), [fast_track], 15, fast_s0, 15 * lazy_preview.RATE,
+                    self.root, threading.Event(),
+                )
+                self.assertIn('-ss', fast_args)
+                self.assertGreater(float(fast_args[fast_args.index('-ss') + 1]), 14.0)
+                fast_ref = subprocess.check_output([
+                    self.ffmpeg, '-v', 'error', '-i', 'pipe:0', '-vn', '-f', 's16le', 'pipe:1',
+                ], input=b''.join(engine.live_stream(fast_proj, preview_edge=0)), env=self.env)
+                fast_act = b''.join(lazy_preview.audio(fast_proj, fast_start, threading.Event()))
+                fast_exp = fast_ref[fast_s0 * lazy_preview.BYTES_PER_SAMPLE_FRAME:]
+                self.assertEqual(len(fast_act), len(fast_exp))
+                a_rms = math.sqrt(sum(s * s for s in array.array('h', fast_act)[:4800]) / 4800)
+                e_rms = math.sqrt(sum(s * s for s in array.array('h', fast_exp)[:4800]) / 4800)
+                self.assertAlmostEqual(a_rms, e_rms, delta=max(20.0, e_rms * 0.05))
+
+                # engine._audio_input also seeks directly on validated PCM WAVs when in > 0.
+                trimmed = dict(track, **{'in': 18.5, 'out': 22.0})
+                meta = engine.probe(source)
+                in_args, in_trim = engine._audio_input(trimmed, meta)
+                self.assertIn('-ss', in_args)
+                self.assertAlmostEqual(float(in_args[in_args.index('-ss') + 1]), 18.5, delta=1 / rate)
+                self.assertIn('atrim=end_sample=', in_trim)
+
     def assert_pcm_matches(self, actual, expected):
         self.assertEqual(len(actual), len(expected))
         actual_samples = array.array('h', actual)

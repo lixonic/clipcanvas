@@ -42,6 +42,7 @@ class VideoCanvas(Gtk.DrawingArea):
         self.frame = None
         self._frame_surface = None
         self._frame_surface_source = None
+        self._painted_live_frame = None
         self.fit = "fit"
         self.position_x = 0.5
         self.position_y = 0.5
@@ -337,6 +338,7 @@ class VideoCanvas(Gtk.DrawingArea):
         with self._frame_lock:
             self._latest_frame = None
         self._frame_surface = self._frame_surface_source = None
+        self._painted_live_frame = None
         self._last_position = 0.0
         self._last_duration = 0.0
         self._pending_seek = None
@@ -440,7 +442,7 @@ class VideoCanvas(Gtk.DrawingArea):
         # rather than when a streaming thread merely receives its preroll.
         self._live_frame_ready = True
         if self._live is not None and hasattr(self._live, 'metrics'):
-            self._live.metrics.mark_gtk_frame()
+            self._live.metrics.mark_gtk_handoff()
         self._set_loading(bool(self._live and getattr(self._live, 'buffering', False)))
         self.queue_draw()
         return GLib.SOURCE_REMOVE
@@ -544,6 +546,11 @@ class VideoCanvas(Gtk.DrawingArea):
             cr.set_source_surface(self._frame_surface, 0, 0)
             cr.get_source().set_filter(cairo.FILTER_BILINEAR)
             cr.paint()
+            if (self._live is not None and self._live_frame_ready
+                    and self._painted_live_frame is not self.frame
+                    and hasattr(self._live, 'metrics')):
+                self._painted_live_frame = self.frame
+                self._live.metrics.mark_gtk_paint()
             cr.restore()
         elif not self.hide_placeholder:
             self._frame_surface = self._frame_surface_source = None
@@ -582,6 +589,7 @@ class VideoCanvas(Gtk.DrawingArea):
         with self._frame_lock:
             self._latest_frame = None
         self._frame_surface = self._frame_surface_source = None
+        self._painted_live_frame = None
         self._sink.disconnect(self._sample_handler)
         self._sink.disconnect(self._preroll_handler)
         self._bus.disconnect(self._bus_handler)

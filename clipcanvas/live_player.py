@@ -36,13 +36,22 @@ class PlaybackMetrics:
         self.first_audio_prep_ms = None
         self.first_audio_ffmpeg_ms = None
         self.first_picture_ms = None
+        self.first_audio_produced_ms = None
+        self.first_audio_pushed_ms = None
+        self.first_audio_sink_ms = None
         self.first_audio_ms = None
+        self.first_gtk_handoff_ms = None
+        self.first_gtk_paint_ms = None
         self.first_gtk_frame_ms = None
         self.clock_start_ms = None
+        self.stop_request_ms = None
+        self.worker_exit_ms = None
         self.stop_ms = None
         self.video_windows = 0
         self.audio_windows = 0
         self.frames_produced = 0
+        self.frames_handed_off = 0
+        self.frames_painted = 0
         self.frames_presented = 0
         self.refills = []
         self._flushed = False
@@ -85,14 +94,38 @@ class PlaybackMetrics:
 
     def mark_audio_produced(self):
         with self._lock:
-            if self.first_audio_ms is None:
-                self.first_audio_ms = self._elapsed_ms()
+            if self.first_audio_produced_ms is None:
+                self.first_audio_produced_ms = self._elapsed_ms()
+
+    def mark_audio_pushed(self):
+        with self._lock:
+            if self.first_audio_pushed_ms is None:
+                self.first_audio_pushed_ms = self._elapsed_ms()
+
+    def mark_audio_sink(self):
+        with self._lock:
+            if self.first_audio_sink_ms is None:
+                elapsed = self._elapsed_ms()
+                self.first_audio_sink_ms = elapsed
+                self.first_audio_ms = elapsed
+
+    def mark_gtk_handoff(self):
+        with self._lock:
+            self.frames_handed_off += 1
+            if self.first_gtk_handoff_ms is None:
+                self.first_gtk_handoff_ms = self._elapsed_ms()
+
+    def mark_gtk_paint(self):
+        with self._lock:
+            self.frames_painted += 1
+            self.frames_presented = self.frames_painted
+            if self.first_gtk_paint_ms is None:
+                elapsed = self._elapsed_ms()
+                self.first_gtk_paint_ms = elapsed
+                self.first_gtk_frame_ms = elapsed
 
     def mark_gtk_frame(self):
-        with self._lock:
-            self.frames_presented += 1
-            if self.first_gtk_frame_ms is None:
-                self.first_gtk_frame_ms = self._elapsed_ms()
+        self.mark_gtk_paint()
 
     def mark_buffering(self, active, project_time, message):
         with self._lock:
@@ -107,9 +140,18 @@ class PlaybackMetrics:
                     'message': str(message),
                 })
 
-    def mark_stop(self, duration_ms):
+    def mark_stop_request(self, duration_ms):
         with self._lock:
-            self.stop_ms = round(float(duration_ms), 2)
+            self.stop_request_ms = round(float(duration_ms), 2)
+
+    def mark_worker_exit(self, duration_ms):
+        with self._lock:
+            value = round(float(duration_ms), 2)
+            self.worker_exit_ms = value
+            self.stop_ms = max(value, self.stop_request_ms or 0.0)
+
+    def mark_stop(self, duration_ms):
+        self.mark_worker_exit(duration_ms)
 
     def snapshot(self):
         with self._lock:
@@ -129,13 +171,22 @@ class PlaybackMetrics:
                 'first_audio_prep_ms': self.first_audio_prep_ms,
                 'first_audio_ffmpeg_ms': self.first_audio_ffmpeg_ms,
                 'first_picture_ms': self.first_picture_ms,
+                'first_audio_produced_ms': self.first_audio_produced_ms,
+                'first_audio_pushed_ms': self.first_audio_pushed_ms,
+                'first_audio_sink_ms': self.first_audio_sink_ms,
                 'first_audio_ms': self.first_audio_ms,
+                'first_gtk_handoff_ms': self.first_gtk_handoff_ms,
+                'first_gtk_paint_ms': self.first_gtk_paint_ms,
                 'first_gtk_frame_ms': self.first_gtk_frame_ms,
                 'clock_start_ms': self.clock_start_ms,
+                'stop_request_ms': self.stop_request_ms,
+                'worker_exit_ms': self.worker_exit_ms,
                 'stop_ms': self.stop_ms,
                 'video_windows': self.video_windows,
                 'audio_windows': self.audio_windows,
                 'frames_produced': self.frames_produced,
+                'frames_handed_off': self.frames_handed_off,
+                'frames_painted': self.frames_painted,
                 'frames_presented': self.frames_presented,
                 'refills': list(self.refills),
             }
@@ -225,6 +276,9 @@ class StreamPlayer:
         self.start = max(0, min(start, max(0, self.total - 1 / project['fps'])))
         self.cancel = threading.Event()
         self._av_cond = threading.Condition()
+        self._lifecycle_lock = threading.Lock()
+        self._stop_begun = None
+        self._worker_exited = False
         self.ended = False
         self.last_position = self.start
         self.buffering = True
@@ -250,7 +304,9 @@ class StreamPlayer:
                 'appsrc name=audio_source block=true max-bytes=16384 format=time '
                 'caps="audio/x-raw,format=S16LE,rate=48000,channels=2,layout=interleaved" ! buffer.sink_1')
         self.pipeline = Gst.parse_launch(description)
-        self.pipeline.get_by_name('volume').set_property('volume', volume)
+        vol = self.pipeline.get_by_name('volume')
+        vol.set_property('volume', volume)
+        self._attach_audio_sink_probe(vol)
         sink = self.pipeline.get_by_name('picture')
 
         def on_picture(pulled):
@@ -267,25 +323,62 @@ class StreamPlayer:
         self.thread = threading.Thread(target=self._feed, args=(error,), daemon=True)
         self.thread.start()
 
+    def _attach_audio_sink_probe(self, element):
+        pad = element.get_static_pad('src') if element is not None else None
+        target = None
+        visited = set()
+        while pad is not None:
+            peer = pad.get_peer()
+            if peer is None:
+                break
+            target = peer
+            parent = peer.get_parent_element()
+            if parent is None or parent in visited:
+                break
+            visited.add(parent)
+            next_src = parent.get_static_pad('src')
+            if next_src is None:
+                break
+            pad = next_src
+        if target is not None:
+            def on_audio_buffer(_pad, _info):
+                self.metrics.mark_audio_sink()
+                return Gst.PadProbeReturn.REMOVE
+            target.add_probe(Gst.PadProbeType.BUFFER, on_audio_buffer)
+
+    def _finish_worker(self):
+        should_flush = False
+        with self._lifecycle_lock:
+            self._worker_exited = True
+            if self._stop_begun is not None:
+                elapsed = (time.monotonic() - self._stop_begun) * 1000.0
+                self.metrics.mark_worker_exit(elapsed)
+                should_flush = True
+        if should_flush:
+            self.metrics.flush_log()
+
     def _feed(self, error):
-        if self.lazy:
-            self._feed_lazy(error)
-            return
-        stream = engine.live_stream(self.project, self.start, self.cancel, preview_edge=self.preview_edge,
-                                    status=self._preparing)
-        source = self.pipeline.get_by_name('source')
         try:
-            for data in stream:
-                if self.cancel.is_set():
-                    return
-                if source.emit('push-buffer', Gst.Buffer.new_wrapped(data)) != Gst.FlowReturn.OK:
-                    return
-            if not self.cancel.is_set():
-                source.emit('end-of-stream')
-        except Exception as problem:
-            GLib.idle_add(self._report, error, str(problem))
+            if self.lazy:
+                self._feed_lazy(error)
+                return
+            stream = engine.live_stream(self.project, self.start, self.cancel, preview_edge=self.preview_edge,
+                                        status=self._preparing)
+            source = self.pipeline.get_by_name('source')
+            try:
+                for data in stream:
+                    if self.cancel.is_set():
+                        return
+                    if source.emit('push-buffer', Gst.Buffer.new_wrapped(data)) != Gst.FlowReturn.OK:
+                        return
+                if not self.cancel.is_set():
+                    source.emit('end-of-stream')
+            except Exception as problem:
+                GLib.idle_add(self._report, error, str(problem))
+            finally:
+                stream.close()
         finally:
-            stream.close()
+            self._finish_worker()
 
     def _feed_lazy(self, error):
         try:
@@ -332,6 +425,8 @@ class StreamPlayer:
                             av_cond.notify_all()
                     if source.emit('push-buffer', buffer) != Gst.FlowReturn.OK:
                         break
+                    if kind == 'audio' and count == units:
+                        self.metrics.mark_audio_pushed()
                 if not self.cancel.is_set():
                     source.emit('end-of-stream')
             except Exception as problem:
@@ -410,6 +505,8 @@ class StreamPlayer:
         if self.cancel.is_set():
             return
         stopping = time.monotonic()
+        with self._lifecycle_lock:
+            self._stop_begun = stopping
         self.cancel.set()
         with self._av_cond:
             self._av_cond.notify_all()
@@ -418,5 +515,12 @@ class StreamPlayer:
         self.pipeline.set_state(Gst.State.NULL)
         self.bus.disconnect(self.bus_handler)
         self.bus.remove_signal_watch()
-        self.metrics.mark_stop((time.monotonic() - stopping) * 1000.0)
-        self.metrics.flush_log()
+        req_ms = (time.monotonic() - stopping) * 1000.0
+        self.metrics.mark_stop_request(req_ms)
+        should_flush = False
+        with self._lifecycle_lock:
+            if self._worker_exited:
+                self.metrics.mark_worker_exit(req_ms)
+                should_flush = True
+        if should_flush:
+            self.metrics.flush_log()

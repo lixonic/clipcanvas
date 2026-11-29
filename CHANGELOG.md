@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.26.1 — 2026-11-29
+
+- Default new and reopened 9:16 projects to the **Portrait** workspace unless an explicit workspace preference was saved.
+- Enable sample-accurate direct WAV seeking even when voice effects or speed changes are active, and in `engine._audio_input()` for trimmed late WAV segments (retaining the full-decode fallback for stale headers). Remove the leftover `fade_in_max` seek guard.
+- Separate GTK frame handoff (`first_gtk_handoff_ms`) from actual Cairo paint (`first_gtk_paint_ms`), record true audio-sink arrival (`first_audio_sink_ms`) on both windowed and continuous routes, and defer worker-exit timing (`worker_exit_ms`) and `CLIPCANVAS_PERF_LOG` flushing until cleanup finishes.
+
 ## 0.26.0 — 2026-11-29
 
 - Add **Expand preview** with a seek bar and a restore action, and a **Portrait** workspace with a full-height viewer and adjustable dividers.

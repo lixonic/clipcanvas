@@ -254,12 +254,20 @@ def _audio_input(item, metadata):
     """Return input arguments and a source trim that tolerates WAV headers.
 
     Some generated PCM WAVs have a stale byte-rate field. Demuxer seeking then
-    lands at the wrong sample (or beyond EOF). Decode from zero and trim using
-    sample counts for WAV, without rewriting the user's source.
+    lands at the wrong sample (or beyond EOF). Validated PCM WAVs seek directly
+    on an integer sample boundary; unvalidated WAVs fall back to decoding from
+    zero and trimming using sample counts, without rewriting the user's source.
     """
     if metadata.get('format_name') == 'wav':
         rate = metadata['audio_sample_rate']
-        trim = f"atrim=start_sample={round(item.get('in',0)*rate)}:end_sample={round(item['out']*rate)},"
+        start_sample = round(item.get('in', 0) * rate)
+        end_sample = round(item['out'] * rate)
+        if metadata.get('wav_pcm_seekable') and rate > 0 and start_sample > 0:
+            count = max(1, end_sample - start_sample)
+            source_in = start_sample / rate
+            read_dur = count / rate + 0.05
+            return ['-threads', '1', '-ss', _fmt(source_in), '-t', _fmt(read_dur), '-i', item['path']], f'atrim=end_sample={count},'
+        trim = f"atrim=start_sample={start_sample}:end_sample={end_sample},"
         return ['-threads','1','-t',_fmt(item['out']),'-i',item['path']], trim
     return ['-threads','1','-ss',_fmt(item.get('in',0)),
             '-t',_fmt(item['out']-item.get('in',0)),'-i',item['path']], ''
