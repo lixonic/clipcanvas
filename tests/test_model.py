@@ -45,6 +45,18 @@ class ProjectEditingTests(unittest.TestCase):
         self.assertEqual((left['fade_in'], left['fade_out'], right['fade_in'], right['fade_out']), (.3, 0, 0, .4))
         with self.assertRaises(ValueError):model.split_item(self.project, 'audio', 0, 1.1)
 
+    def test_clip_and_soundtrack_limits_apply_independently(self):
+        self.project['clips'] = [model.new_card(duration=1) for _ in range(600)]
+        self.project['audio'] = [model.new_audio(self.source, {'duration': 1}) for _ in range(200)]
+        self.assertTrue(model.validate_project(self.project))
+        self.project['clips'].append(model.new_card(duration=1))
+        with self.assertRaisesRegex(ValueError, 'no more than 600 clips'):
+            model.validate_project(self.project)
+        self.project['clips'].pop()
+        self.project['audio'].append(model.new_audio(self.source, {'duration': 1}))
+        with self.assertRaisesRegex(ValueError, 'no more than 200 soundtracks'):
+            model.validate_project(self.project)
+
     def test_trim_clamps_to_source_and_keeps_audio_in_sync(self):
         self.project['clips'][0]['speed'] = 2
         trimmed = model.trim_item(self.project, 'clips', 0, 'left', 1)

@@ -22,16 +22,18 @@ Three factors combine to make raw 4K60 footage stall during live editing:
    - Preview defaults to **Full resolution (`edge=0`)**, which never builds or uses proxies.
    - Even in **Fast (640)** or **HD (1280)** mode, `PreviewWarmup` only starts building proxies *after* the user presses Play, so the first playback still decodes the raw 4K60 original at ~0.5× while competing with the background proxy encode for CPU.
 
-Professional NLEs (DaVinci Resolve, Premiere Pro, Final Cut Pro, Kdenlive) solve this with an **automatic editing proxy workflow**: heavy media is transcoded into lightweight edit-friendly proxies in the background on import, live preview seamlessly plays the proxies (optionally at a capped preview frame rate), and export always reads the untouched originals.
+## Delivery decision
+
+Ship import-time CPU proxy generation and Auto selection together as the first release. Keep the existing playback cadence and encoder for this milestone. The current cache already builds, publishes and leases full-cadence proxies. The main engineering work is moving ownership out of playback and making all preview entry points select the same eligible source. Include basic progress, cancellation and a Full override in this release. Ship the frame-rate cap and accelerated transcoding independently after their own tests. Zero-copy display is a separate experiment.
 
 ---
 
 ## Core Guarantees (Non-Negotiable)
 
-1. **Originals untouched, exports full quality:** Proxies live strictly inside `~/.cache/clipcanvas/` and are never referenced in `.clip` / `.clipcanvas` project files or portable copies. Final export and audio always read original source files.
-2. **100% effect & frame parity:** Because proxies feed directly into ClipCanvas's existing FFmpeg/GStreamer composition pipeline (`lazy_preview.py` + `engine.py`), every transition, color grade, crop, animation, caption, and audio mix renders identically—only decode resolution (and optionally preview FPS) is reduced.
-3. **Color-range & timestamp fidelity:** Proxies preserve exact source timestamps, orientation, display aspect ratio, and limited/full color range metadata (matching [docs/COLOR-RANGE.md](COLOR-RANGE.md)).
-4. **Zero UI blocking & instant cancellation:** Proxy builds run in a bounded background queue, yield CPU during active playback/export, publish atomically (`os.replace`), and cancel cleanly when closing or switching projects.
+1. **Source integrity.** Store disposable cache entries under the configured XDG cache root. Persist original paths in projects and portable copies. Final export, original audio, and lossless master use originals. Rendered preview is a distinct consumer with an explicit preview policy.
+2. **Composition fidelity.** Preserve edit times, cut order, effect settings, caption state, geometry and audio samples. Scaling and lossy H.264 change pixel values and can change pixel-dependent effects. Compare proxy pictures against a downscaled original reference with documented tolerances. Use Full for pixel inspection.
+3. **Timing and color eligibility.** Use decoded source presentation times as the reference, including nonzero start time, fractional FPS, VFR, rotation and non-square pixels. Validate the original-to-proxy time mapping at the beginning, middle, end and around cuts. Check range, matrix, primaries and transfer on full/limited-range and 10-bit/HDR fixtures. Fall back per source when the conversion cannot preserve supported timing or color. Copying metadata alone cannot validate converted pixels.
+4. **Interactive lifecycle.** Probe, encode, acquire potentially expensive leases and reap workers off the GTK thread. Switching projects immediately detaches old progress callbacks. Each build owns and cleans its own staging directory.
 
 ---
 
@@ -47,15 +49,19 @@ Professional NLEs (DaVinci Resolve, Premiere Pro, Final Cut Pro, Kdenlive) solve
      - `width * height * fps > 1920 * 1080 * 35` (e.g., 1080p60 / 1080p120), OR
      - `bit_rate > 35_000_000` (high-bitrate camera / ProRes / drone footage), OR
      - High-cost codec for CPU decode (e.g., HEVC/H.265, AV1, VP9 at `>= 1080p`).
+   - Extend the cached FFprobe result in `engine.py` with selected video codec and stream bitrate. Treat absent bitrate as unknown and keep dimension/FPS rules usable. Record which rule triggered a build.
    - Light clips (standard 720p/1080p @ 24–30 fps H.264) skip automatic proxy generation to avoid unnecessary disk/CPU work.
 2. **Replace ad-hoc play-time `PreviewWarmup` with a window-scoped `ProxyManager`:**
    - Starts automatically on **media import** and **project open** for any uncached heavy video assets.
    - **Priority order:** (1) clips on the timeline from the current playhead forward, (2) remaining timeline clips, (3) media-library-only assets.
-   - **Resource cooperation:** Automatically pauses/throttles new proxy builds while active export is running, and drops to `nice` / single-worker background priority while live preview is playing so proxy encoding never competes with active playback.
+   - **Resource cooperation:** Automatically pauses/throttles new proxy builds while active export is running, and drops to `nice` / single-worker background priority while live preview is playing and measure contention. If building increases refill or input latency, suspend work or cancel and requeue it. Export must release CPU/GPU resources held by an already-running encoder before it starts.
    - **Clean lifecycle:** Cancels and cleans `.building-*` temp directories immediately on project switch, app close, or user pause.
+   - Both `StreamPlayer._feed_lazy` and `engine.live_stream` currently initiate warmup. Move editor scheduling to one owner, retain explicit standalone preparation for non-editor callers, and coalesce requests by source fingerprint, target edge and recipe. Retain on-demand Fast/HD behavior for light assets. Pause stops scheduling and cancels the active build. Resume can restart that encode from zero.
 3. **Expand & harden the LRU cache (`preview_cache.py`):**
    - Raise default cache budget from `1 GB` / `64 files` to `4 GB` / `128 files` (configurable in preferences) so multi-clip 4K projects don't thrash evicted proxies.
    - Keep atomic temp-file publish and hard-link leasing (`lease_available`) so in-flight playback never breaks if eviction occurs.
+
+   - Treat budget limits as configurable ceilings. Check free space on the staging volume, revalidate the source fingerprint before publication, and handle ENOSPC, relinks, eviction during reads and concurrent application windows. Count staging and active leases separately. The existing copy fallback can duplicate a whole proxy across filesystems. Skip oversized entries with a visible reason and avoid repeated failed encodes. Test Clear during an encode and while a lease is active.
 
 ### Stage 2 — Smart Preview Defaults & Optional 30 fps Preview Cap
 
@@ -67,21 +73,23 @@ Professional NLEs (DaVinci Resolve, Premiere Pro, Final Cut Pro, Kdenlive) solve
      - Standard 720p/1080p ≤30 fps clips play at full canvas resolution (zero quality loss for typical edits).
      - Heavy 4K / ≥48 fps clips automatically lease cached **HD (1280)** or **Fast (640)** proxies (choosing 640p for 4K60 on ≤4-thread CPUs, 1280p on faster CPUs or 4K24/30) as soon as they are ready, and transparently fall back to the original until the proxy finishes.
    - Users can explicitly override to **Full resolution** at any time (e.g., to inspect fine details or watermark masks).
+   - Resolve Auto into a stable canvas size and output format **once per playback generation**. Current appsrc caps and frame-byte counts depend on that size. Choose original or proxy independently per input, including both sides of a transition. A distant heavy clip must not change the opening. Re-evaluate the output profile on an explicit seek or restart. Honor saved explicit quality choices when introducing the default. All 640/960/1280 sizes in this plan mean longest edge in pixels.
 2. **Optional 30 fps live-preview cap for high-FPS timelines (`preview_fps_cap`):**
    - When a timeline runs at `>= 48 fps` (e.g., 59.94 fps or 60 fps) and live preview is in `Auto` / `HD` / `Fast` mode:
-     - Render live playback at **`fps / 2`** (e.g., 29.97 fps for 59.94 fps, 30 fps for 60 fps) — halving FFmpeg decode/filter work, raw-frame pipe bandwidth (`186 MB/s → 93 MB/s`), GStreamer `videoconvert`, and GTK Cairo paints with **exact timeline cadence** (every 2nd frame, zero timing drift).
+     - Use the smallest integer stride giving at most 30 presented frames/s (2 for 50/59.94/60, 4 for 120). Anchor the retained frame indices to the global project frame grid across seeks and window boundaries. Schedule exact rational timestamps and preserve the end time of a partial final interval.
+     - Keep source trim, speed, transition, word-highlight and animation calculations on the original project clock. Keep audio on its existing 48 kHz sample clock. Do not mutate project FPS. First measure dropping frames after composition to isolate transport savings. Reducing upstream composition requires a separate parity check. Inter-frame source decoding may still process intervening frames.
      - Keep paused frame-stepping, scrubbing, and exports at the project's full native frame rate (`59.94 / 60 fps`).
      - Expose a preference toggle (`Smooth 30 fps preview for 60 fps projects`, default On in Auto/Fast/HD; always Off in Full resolution).
 3. **Seamless hot-swap:**
-   - When `ProxyManager` finishes building a clip's proxy, notify the editor (without interrupting playback). The next play, seek, scrub, or upcoming `lazy_preview` window automatically leases the newly published proxy.
+   - When `ProxyManager` finishes building a clip's proxy, notify the editor (without interrupting playback). The next play, seek, scrub, or newly planned picture window may lease the published proxy. A running graph keeps its inputs until it finishes. The native scrubber currently uses `available()`; hold a lease for the decoder lifetime and release it on replacement or close. Test both native and composed scrubs. Video overlays and patched clips stay on originals for the first release. Report whether the current span actually uses a proxy.
 
 ### Stage 3 — Hardware-Accelerated & Fast Proxy Encoding
 
 **Files:** `clipcanvas/preview_cache.py`, `clipcanvas/engine.py`
 
 1. **Session-cached GPU transcode probe:**
-   - Probe once per session whether full VA-API GPU decode + scale + encode (`-hwaccel vaapi -hwaccel_output_format vaapi` → `scale_vaapi` → `h264_vaapi`) succeeds on `/dev/dri/renderD128`.
-   - **When supported** (e.g., Intel with `intel-media-va-driver-non-free`, AMD Mesa VA-API): transcode 4K60 → 1280p/640p proxy fully on GPU at ~2–3× realtime with minimal CPU usage.
+   - Cache probe results per device, input codec/profile/bit depth and output recipe. Test a short representative source and validate its output before publishing. On runtime failure retry once in software and cache the failed capability for this session. Check whether full VA-API GPU decode + scale + encode (`-hwaccel vaapi -hwaccel_output_format vaapi` → `scale_vaapi` → `h264_vaapi`) succeeds on `/dev/dri/renderD128`.
+   - **When supported** (e.g., Intel with `intel-media-va-driver-non-free`, AMD Mesa VA-API): transcode 4K60 → 1280p/640p proxy fully on GPU and measure end-to-end throughput and CPU usage. The decode-only result above measures a different workload.
    - **When GPU VPP scaling is unavailable** (like Ubuntu's default free `intel-media-va-driver`): fall back cleanly to CPU decode + scale + `libx264 -preset ultrafast -crf 20 -bf 0` (testing whether `h264_vaapi` encode after CPU scale beats `libx264 ultrafast` on the reference machine before enabling).
 2. **Edit-friendly proxy format (`h264-proxy-v2`):**
    - Target short GOP (`-g ceil(fps)`, 1-second keyframes, `-bf 0` zero B-frames) for instant random seeks and low decoder memory.
@@ -111,7 +119,7 @@ Professional NLEs (DaVinci Resolve, Premiere Pro, Final Cut Pro, Kdenlive) solve
 
 ### Stage 5 — Future Follow-Up (Optional): Zero-Copy GPU Direct Playback
 
-Auto-proxies solve 4K60 editing across *all* features (transitions, color grades, crops, captions, overlays) with zero new dependencies and 100% export parity. As a separate future milestone after Stages 1–4 land, ClipCanvas could optionally add a **zero-copy GPU direct playback** path (e.g., GStreamer `vaapih264dec` + OpenGL `GtkGLArea` or `libmpv`) for untouched single-clip spans in Full resolution mode, falling back to the FFmpeg compositor across transitions and effects.
+As a separate future milestone after Stages 1–4 land, ClipCanvas could optionally add a **zero-copy GPU direct playback** path (e.g., GStreamer `vaapih264dec` + OpenGL `GtkGLArea` or `libmpv`) for untouched single-clip spans in Full resolution mode, falling back to the FFmpeg compositor across transitions and effects.
 
 ---
 
@@ -134,4 +142,10 @@ Auto-proxies solve 4K60 editing across *all* features (transitions, color grades
 | First picture latency (warm proxy) | ~1.5 s+ | **< 400 ms** |
 | Scrubbing across 4K60 clip (warm proxy) | ~500–900 ms | **< 150 ms** |
 | Time to auto-proxy a 20 s 4K60 clip in background | Manual / only after Play | **Starts immediately on import; non-blocking UI (< 16 ms GTK frame time)** |
-| Final MP4 export | Full 4K/1080p60 original | **Identical bit-for-bit source read from original files** |
+| Final MP4 export | Full 4K/1080p60 original | **Original inputs verified. Decoded video and PCM match a same-settings software export with Auto disabled.** |
+
+### First-release decision on the reference machine
+
+Record source fingerprints, proxy recipe, cache state, canvas size, project fps and hardware/software versions. Run the same timeline in Full, cold Auto while building, and warm Auto. Measure import-to-editable and import-to-ready separately, plus cold playback with the worker enabled and paused. The ~0.5× source-decode measurement makes cold playback a distinct experience worth showing in the UI.
+
+Use at least 20 starts and seeks per latency case. Apply the table’s warm latency targets to p95. Timestamp Play through first GTK paint, seek through the requested frame paint, and Stop through final worker/child exit. Record actual audio sink arrival, frame gaps, A/V drift, concurrent CPU load and peak disk use. Existing sink-arrival and pre-draw callbacks alone cannot establish paint latency. Measure decode margin with an unclocked throughput run. Run the clocked player across mixed light/heavy joins for at least 60 seconds to check stalls. Repeat with cache eviction and a second window open. Publish the results and any skipped fixtures before enabling Auto by default.

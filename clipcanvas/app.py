@@ -931,6 +931,9 @@ class ClipCanvasWindow(Gtk.Window):
         self.project=model.new_project();self.project_path=None;self.saved=json.dumps(self.project,sort_keys=True)
         self.selected=None;self.selection=set();self.history=[];self.future=[];self.thumbs={};self.waves={};self.playhead=0.;self.preview_key=None
         self.preferences=Preferences(preferences_dir or (Path(recovery_dir)/'preferences' if recovery_dir else None))
+        self.workspace_mode = 'standard'
+        self._expanded_view = None
+        self._workspace_restore_id = 0
         self.media_metadata={};self.mute_volumes={}
         self._wave_pending=set();self._asset_cancel=threading.Event()
         self.temp=Path(tempfile.mkdtemp(prefix='clipcanvas-'));self.pool=ThreadPoolExecutor(max_workers=2)
@@ -946,6 +949,8 @@ class ClipCanvasWindow(Gtk.Window):
         self.root=box(spacing=0);self.add(self.root)
         self.make_header()
         self.stack=Gtk.Stack();self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.stack.connect('notify::visible-child-name',
+                           lambda stack, _: self.workspace_entry.set_sensitive(stack.get_visible_child_name() == 'editor'))
         self.root.pack_start(self.stack,True,True,0)
         self.make_welcome();self.make_editor()
         self.status=label('Local files. Your originals stay untouched.','dim-label');self.status.get_style_context().add_class('status')
@@ -977,6 +982,19 @@ class ClipCanvasWindow(Gtk.Window):
                                ('Recover unsaved project…',self.recover_project),
                                ('Render smooth preview…',self.render_preview),('Help',self.help)]:
             entry=Gtk.MenuItem(label=title);entry.connect('activate',lambda _,fn=callback:fn());menu.append(entry)
+        self.workspace_entry = Gtk.MenuItem(label='Workspace')
+        self.workspace_entry.set_sensitive(False)
+        workspace_menu = Gtk.Menu()
+        self.workspace_entry.set_submenu(workspace_menu)
+        menu.append(self.workspace_entry)
+        self.workspace_items = {}
+        group = None
+        for mode, title in (('standard', 'Standard'), ('portrait', 'Portrait')):
+            item = Gtk.RadioMenuItem.new_with_label_from_widget(group, title)
+            item.connect('toggled', self.workspace_selected, mode)
+            workspace_menu.append(item)
+            self.workspace_items[mode] = item
+            group = item
         menu.show_all();project_menu=Gtk.MenuButton();project_menu.set_image(ui_theme.icon('open-menu-symbolic'))
         project_menu.set_tooltip_text('Project menu');project_menu.set_popup(menu)
         self.header.pack_end(project_menu)
@@ -1007,6 +1025,23 @@ class ClipCanvasWindow(Gtk.Window):
         self.workspace=Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
         self.editor.pack_start(self.workspace,True,True,0)
         self.body=Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+        self.portrait_split = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+        self.portrait_split.set_no_show_all(True)
+        self.editor.pack_start(self.portrait_split, True, True, 0)
+        self.portrait_left = box(spacing=0)
+        self.portrait_body = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
+        self.portrait_left.pack_end(self.portrait_body, True, True, 0)
+        self.portrait_library = Gtk.ScrolledWindow()
+        self.portrait_library.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.portrait_library.set_min_content_height(150)
+        self.portrait_library_viewport = Gtk.Viewport()
+        self.portrait_library_viewport.set_shadow_type(Gtk.ShadowType.NONE)
+        self.portrait_library.add(self.portrait_library_viewport)
+        self.portrait_library_viewport.show()
+        self.portrait_body.pack1(self.portrait_library, True, False)
+        self.portrait_split.pack1(self.portrait_left, True, False)
+        self.portrait_split.connect_after('size-allocate', self.size_portrait_workspace)
+        self._workspace_positions = {self.workspace: 600, self.body: 280}
         library=box(spacing=0);self.library=library;library.set_size_request(260,-1);library.get_style_context().add_class('library')
         self.layer_tools=LayerTools(self)
         self.media_stack=Gtk.Stack();self.media_stack.set_hhomogeneous(False);self.media_stack.set_vhomogeneous(False)
@@ -1048,18 +1083,26 @@ class ClipCanvasWindow(Gtk.Window):
         self.media_stack.add_titled(self.layer_tools.captions_panel,'Captions','Captions')
         library.pack_start(self.media_stack,True,True,0)
         self.body.pack1(library,False,False)
-        center=box(spacing=0)
+        self.standard_center = box(spacing=0)
+        self.edit_tools = box(spacing=0)
+        self.standard_center.pack_start(self.edit_tools, False, False, 0)
         self.canvas_toolbar=box(Gtk.Orientation.HORIZONTAL,10,12)
         self.canvas_toolbar.get_style_context().add_class('editor-toolbar')
         self.canvas_toolbar.pack_start(ui_theme.icon_button('folder-symbolic',self.toggle_library,'Show or hide your media'),False,False,0)
         self.canvas_toolbar.pack_start(label('Canvas','dim-label'),False,False,0)
         self.format_combo=Gtk.ComboBoxText()
+        # Allow the selected format to elide on small windows while showing
+        # full format names when the combo is opened.
+        self.format_combo.set_popup_fixed_width(False)
+        for cell in self.format_combo.get_cells():
+            cell.set_property('ellipsize', Pango.EllipsizeMode.END)
+            cell.set_property('width-chars', 12)
         for title,desc,w,h in FORMATS:
             ratio='16:9' if w>h else '9:16' if h>w else '1:1'
             self.format_combo.append(f'{w}x{h}',f'{ratio} · {title} · {w} × {h}')
         self.format_combo.set_active(0);self.format_combo.connect('changed',self.format_changed)
         self.canvas_toolbar.pack_start(self.format_combo,False,False,0)
-        center.pack_start(self.canvas_toolbar,False,False,0)
+        self.edit_tools.pack_start(self.canvas_toolbar,False,False,0)
         self.context_toolbar=box(Gtk.Orientation.HORIZONTAL,8,10)
         self.context_title=label('Select a clip to edit','dim-label');self.context_title.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
         self.context_title.set_max_width_chars(28);self.context_toolbar.pack_start(self.context_title,True,True,0)
@@ -1068,7 +1111,7 @@ class ClipCanvasWindow(Gtk.Window):
         self.color_button=ui_theme.icon_button('applications-graphics-symbolic',self.edit_color_grading,'Grade clip color with before/after preview',label='Color')
         self.sound_button=ui_theme.icon_button('audio-volume-high-symbolic',lambda:self.open_properties('Sound'),'Volume and audio fade in/out',label='Audio')
         for item in (self.edit_button,self.picture_button,self.color_button,self.sound_button):self.context_toolbar.pack_start(item,False,False,0)
-        center.pack_start(self.context_toolbar,False,False,0)
+        self.edit_tools.pack_start(self.context_toolbar,False,False,0)
         self.canvas=VideoCanvas();self.canvas.set_size_request(320,200)
         self.crop_tools=CropTools(self)
         self.crop_done_button=button('Done cropping',lambda:self.crop_tools.finish(),tooltip='Finish positioning the clip · Enter')
@@ -1086,11 +1129,13 @@ class ClipCanvasWindow(Gtk.Window):
         self.preview_zoom_combo.set_tooltip_text('View magnification relative to Fit. Scroll to move vertically when zoomed; Shift+scroll moves horizontally. Ctrl+scroll zooms; Shift+drag also pans. Use Picture → Crop and zoom to change the exported framing.')
         self.preview_zoom_combo.connect('changed',self.preview_zoom_changed)
         self.canvas.on_view_changed=self.preview_view_changed
-        view_controls=box(Gtk.Orientation.HORIZONTAL,0);view_controls.get_style_context().add_class('linked')
+        self.view_controls=box(Gtk.Orientation.HORIZONTAL,0);self.view_controls.get_style_context().add_class('linked')
         self.preview_zoom_out=ui_theme.icon_button('zoom-out-symbolic',lambda:self.canvas.zoom_step(-1),'Zoom preview out')
         self.preview_zoom_in=ui_theme.icon_button('zoom-in-symbolic',lambda:self.canvas.zoom_step(1),'Zoom preview in')
-        for control in (self.preview_zoom_out,self.preview_zoom_combo,self.preview_zoom_in):view_controls.pack_start(control,False,False,0)
-        self.canvas_toolbar.pack_end(view_controls,False,False,0)
+        self.expand_preview_button = ui_theme.icon_button('view-fullscreen-symbolic', self.toggle_expanded_preview, 'Expand preview')
+        for control in (self.preview_zoom_out,self.preview_zoom_combo,self.preview_zoom_in,self.expand_preview_button):
+            self.view_controls.pack_start(control,False,False,0)
+        self.canvas_toolbar.pack_end(self.view_controls,False,False,0)
         self.preview_quality=Gtk.ComboBoxText()
         for edge,title in [('0','Full resolution'),('1280','HD preview'),('640','Fast preview')]:self.preview_quality.append(edge,title)
         self.preview_quality.set_active_id('0')
@@ -1102,22 +1147,43 @@ class ClipCanvasWindow(Gtk.Window):
         self.canvas.connect('motion-notify-event',lambda _,event:self.crop_tools.motion(event) or self.layer_tools.canvas_motion(event))
         self.canvas.connect('button-release-event',lambda _,event:self.crop_tools.release(event) or self.layer_tools.canvas_release(event))
         self.canvas.set_tooltip_text('Left-click the picture to crop and position it. Drag a corner to zoom. Enter finishes; Escape cancels the current drag.')
-        center.pack_start(self.canvas,True,True,0)
-        playback=box(Gtk.Orientation.HORIZONTAL,12,12);playback.set_halign(Gtk.Align.CENTER)
+        self.viewer = box(spacing=0)
+        self.viewer_toolbar = box(Gtk.Orientation.HORIZONTAL, spacing=0, margin=8)
+        self.viewer_toolbar.set_no_show_all(True)
+        self.viewer.pack_start(self.viewer_toolbar, False, False, 0)
+        self.viewer.pack_start(self.canvas,True,True,0)
+        self.playback=box(Gtk.Orientation.HORIZONTAL,8,8);self.playback.set_halign(Gtk.Align.CENTER)
         self.play_button=ui_theme.icon_button('media-playback-start-symbolic',self.toggle_play,'Play / pause · Space',label='Play',style='suggested-action')
         self.play_button.set_size_request(112,52)
         self.play_button.get_style_context().add_class('preview-play')
         self.play_button.set_image(ui_theme.icon('media-playback-start-symbolic',Gtk.IconSize.LARGE_TOOLBAR))
-        playback.pack_start(self.play_button,False,False,0)
-        self.clock_label=label('0:00.0 / 0:00.0');playback.pack_start(self.clock_label,False,False,0)
+        self.playback.pack_start(self.play_button,False,False,0)
+        self.clock_label=label('0:00.0 / 0:00.0');self.playback.pack_start(self.clock_label,False,False,0)
+        self.preview_seek = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 1, 0.04)
+        self.preview_seek.set_draw_value(False)
+        self.preview_seek.set_no_show_all(True)
+        self.preview_seek.get_accessible().set_name('Preview position')
+        self._preview_seek_sync = False
+        self._preview_seek_drag = False
+        # Gtk.Range owns a pointer grab while dragging, including releases
+        # outside the scale. Handle both signals without consuming the event.
+        self.preview_seek.connect('button-press-event', self.preview_seek_begin)
+        self.preview_seek.connect('button-release-event', self.preview_seek_end)
+        self.preview_seek.connect('grab-broken-event', self.preview_seek_end)
+        self.preview_seek.connect('value-changed', self.preview_seek_changed)
+        self.playback.pack_start(self.preview_seek, True, True, 0)
         self.preview_label=label('Press play to preview','dim-label')
         self.preview_label.set_tooltip_text('Preview resolution is selected above the canvas. Exports always use original media.')
         self.preview_label.set_ellipsize(Pango.EllipsizeMode.END);self.preview_label.set_max_width_chars(28)
-        playback.pack_start(self.preview_label,False,False,8)
-        center.pack_start(playback,False,False,0)
-        self.body.pack2(center,True,False);self.body.set_position(280)
+        self.playback.pack_start(self.preview_label,False,False,4)
+        self.restore_layout_button = button('Restore layout', self.toggle_expanded_preview, tooltip='Restore layout · Esc')
+        self.restore_layout_button.set_no_show_all(True)
+        self.playback.pack_end(self.restore_layout_button, False, False, 0)
+        self.viewer.pack_start(self.playback,False,False,0)
+        self.standard_center.pack_start(self.viewer, True, True, 0)
+        self.body.pack2(self.standard_center,True,False);self.body.set_position(280)
         self.workspace.pack1(self.body,True,False)
-        timeline_area=box(spacing=0)
+        self.timeline_area=box(spacing=0)
         # Properties appear on demand. No permanent panel consumes preview space.
         self.properties_popover=Gtk.Popover.new(self.edit_button)
         self.properties_popover.set_position(Gtk.PositionType.BOTTOM)
@@ -1137,7 +1203,10 @@ class ClipCanvasWindow(Gtk.Window):
         self.apply_all_transitions_button.set_no_show_all(True)
         properties.pack_start(self.apply_all_transitions_button,False,False,0)
         self.properties_popover.add(properties)
-        tlbar=box(Gtk.Orientation.HORIZONTAL,6,10);tlbar.get_style_context().add_class('timeline-toolbar')
+        self.timeline_toolbar = box(Gtk.Orientation.HORIZONTAL, 4, 10)
+        self.timeline_toolbar.get_style_context().add_class('timeline-toolbar')
+        tlbar = box(Gtk.Orientation.HORIZONTAL, 6)
+        self.timeline_toolbar.pack_start(tlbar, False, False, 0)
         tlbar.pack_start(label('Timeline','section'),False,False,4)
         self.undo_button=ui_theme.icon_button('edit-undo-symbolic',self.undo,'Undo · Ctrl+Z')
         self.redo_button=ui_theme.icon_button('edit-redo-symbolic',self.redo,'Redo · Ctrl+Shift+Z')
@@ -1153,12 +1222,14 @@ class ClipCanvasWindow(Gtk.Window):
         self.card_button=ui_theme.icon_button('list-add-symbolic',self.add_card,'Insert a color card after the selected clip, or at the playhead',label='Card')
         tlbar.pack_start(self.card_button,False,False,0)
         self.snap_check=Gtk.CheckButton(label='Snap');self.snap_check.set_active(True);tlbar.pack_start(self.snap_check,False,False,8)
-        self.timeline_hint=label('Drag audio between lanes · Shift+right-click selects all · Ctrl+C/V copies/pastes','dim-label');self.timeline_hint.set_ellipsize(Pango.EllipsizeMode.END);tlbar.pack_start(self.timeline_hint,True,True,8)
+        timeline_view_tools = box(Gtk.Orientation.HORIZONTAL, 6)
+        self.timeline_toolbar.pack_start(timeline_view_tools, True, True, 0)
+        self.timeline_hint=label('Drag audio between lanes · Shift+right-click selects all · Ctrl+C/V copies/pastes','dim-label');self.timeline_hint.set_ellipsize(Pango.EllipsizeMode.END);timeline_view_tools.pack_start(self.timeline_hint,True,True,8)
         self.zoom_control=Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL,6,140,1)
         self.zoom_control.set_value(28);self.zoom_control.set_draw_value(False);self.zoom_control.set_size_request(120,-1)
         self.zoom_control.connect('value-changed',lambda s:self.zoom(s.get_value()))
-        tlbar.pack_end(self.zoom_control,False,False,0);tlbar.pack_end(label('Zoom','dim-label'),False,False,0)
-        timeline_area.pack_start(tlbar,False,False,0)
+        timeline_view_tools.pack_end(self.zoom_control,False,False,0);timeline_view_tools.pack_end(label('Zoom','dim-label'),False,False,0)
+        self.timeline_area.pack_start(self.timeline_toolbar,False,False,0)
         self.timeline=Timeline(self);self.timeline.refresh()
         self.timeline_scroll=Gtk.ScrolledWindow();self.timeline_scroll.set_policy(Gtk.PolicyType.AUTOMATIC,Gtk.PolicyType.AUTOMATIC)
         self.timeline_scroll.set_size_request(-1,180);self.timeline_scroll.add(self.timeline)
@@ -1167,8 +1238,8 @@ class ClipCanvasWindow(Gtk.Window):
         # Keep focus scrolling separate; item navigation reveals clips below.
         viewport=self.timeline.get_parent()
         viewport.set_focus_hadjustment(Gtk.Adjustment());viewport.set_focus_vadjustment(Gtk.Adjustment())
-        timeline_area.pack_start(self.timeline_scroll,True,True,0)
-        self.workspace.pack2(timeline_area,False,False);self.workspace.set_position(600)
+        self.timeline_area.pack_start(self.timeline_scroll,True,True,0)
+        self.workspace.pack2(self.timeline_area,False,False);self.workspace.set_position(600)
         self.stack.add_named(self.editor,'editor');self.show_inspector()
 
     def draw_layers(self,cr,rect):
@@ -1179,6 +1250,7 @@ class ClipCanvasWindow(Gtk.Window):
         self.crop_tools.draw(cr)
 
     def canvas_press(self,event):
+        if self._expanded_view is not None:return False
         if self.crop_tools.active:return self.crop_tools.press(event)
         if self.layer_tools.canvas_press(event):return True
         return self.crop_tools.press(event)
@@ -1276,11 +1348,213 @@ class ClipCanvasWindow(Gtk.Window):
         self.play_button.set_image(ui_theme.icon('media-playback-pause-symbolic' if playing else 'media-playback-start-symbolic',Gtk.IconSize.LARGE_TOOLBAR))
         if self.canvas.live:self.playback_loading(self.canvas.loading)
 
+    def workspace_selected(self, item, mode):
+        if (item.get_active() and mode != self.workspace_mode
+                and self.stack.get_visible_child_name() == 'editor'):
+            self.set_workspace(mode)
+            if self.project['height'] > self.project['width']:
+                try:
+                    self.preferences.set('portrait_workspace', mode)
+                except OSError as error:
+                    self.set_status(f'Could not remember workspace: {error}')
+
+    def size_portrait_workspace(self, pane, allocation):
+        if pane in self._workspace_positions or not pane.get_mapped():
+            return
+        controls = (self.viewer_toolbar.get_allocated_height()
+                    + self.playback.get_allocated_height())
+        padding = 56  # VideoCanvas adds up to 28 px of padding at each edge.
+        height = max(0, allocation.height - controls - padding)
+        viewer_width = round(height * 9 / 16 + padding)
+        self._workspace_positions[pane] = max(0, allocation.width - viewer_width)
+        self._workspace_positions[self.portrait_body] = round(self.portrait_body.get_allocated_height() * .55)
+
+        def place():
+            if not self.closed and self.workspace_mode == 'portrait' and self._expanded_view is None:
+                self.apply_workspace_positions()
+            return GLib.SOURCE_REMOVE
+
+        # Applying a new position during size-allocate can leave the pane's
+        # stored position and its child sizes out of sync.
+        GLib.idle_add(place)
+
+    def remember_workspace_positions(self):
+        for pane in (self.workspace, self.body, self.portrait_split, self.portrait_body):
+            if pane.get_mapped() and all(child and child.get_visible()
+                                        for child in (pane.get_child1(), pane.get_child2())):
+                self._workspace_positions[pane] = pane.get_position()
+
+    def apply_workspace_positions(self):
+        for pane, position in self._workspace_positions.items():
+            if pane.get_mapped():
+                pane.set_position(position)
+
+    def workspace_scroll(self):
+        return (self.timeline_scroll.get_hadjustment(), self.timeline_scroll.get_vadjustment())
+
+    def restore_workspace_view(self, scroll, focus=None, pan=None):
+        # GtkPaned can shift its position during the first size negotiation
+        # after a child is shown. Reapply the position against the new size
+        # before restoring the adjustment offsets and pan.
+        self.cancel_workspace_restore()
+
+        def restore_positions():
+            self.apply_workspace_positions()
+            self._workspace_restore_id = GLib.idle_add(restore)
+            return GLib.SOURCE_REMOVE
+
+        def restore():
+            self._workspace_restore_id = 0
+            for adjustment, value in zip(self.workspace_scroll(), scroll):
+                adjustment.set_value(min(value, max(adjustment.get_lower(),
+                                                    adjustment.get_upper() - adjustment.get_page_size())))
+            if pan is not None:
+                self.canvas.pan_x, self.canvas.pan_y = pan
+                self.canvas._view_rect()
+                self.canvas.queue_draw()
+            if focus is not None and focus.get_mapped() and focus.is_sensitive():
+                focus.grab_focus()
+            return GLib.SOURCE_REMOVE
+
+        self._workspace_restore_id = GLib.idle_add(restore_positions)
+
+    def cancel_workspace_restore(self):
+        if self._workspace_restore_id:
+            GLib.source_remove(self._workspace_restore_id)
+            self._workspace_restore_id = 0
+
+    def set_workspace(self, mode):
+        if mode == self.workspace_mode:
+            self.workspace_items[mode].set_active(True)
+            return
+        expanded = self._expanded_view
+        if expanded is not None:
+            self.toggle_expanded_preview()
+        self.remember_workspace_positions()
+        scroll = tuple(adj.get_value() for adj in self.workspace_scroll())
+        focus = self.get_focus()
+        self.properties_popover.popdown()
+        portrait = mode == 'portrait'
+        # Reparent the existing controls, canvas container and timeline.
+        # Their models, GStreamer stream and signal connections stay attached.
+        for widget in (self.edit_tools, self.view_controls, self.library, self.timeline_area, self.viewer):
+            widget.get_parent().remove(widget)
+        if portrait:
+            self.portrait_left.pack_start(self.edit_tools, False, False, 0)
+            self.viewer_toolbar.pack_end(self.view_controls, False, False, 0)
+            self.portrait_library_viewport.add(self.library)
+            self.portrait_library.set_visible(self.library.get_visible())
+            self.portrait_body.pack2(self.timeline_area, True, False)
+            self.portrait_split.pack2(self.viewer, False, False)
+            self.portrait_body.show()
+            self.portrait_left.show()
+        else:
+            self.standard_center.pack_start(self.edit_tools, False, False, 0)
+            self.canvas_toolbar.pack_end(self.view_controls, False, False, 0)
+            self.body.pack1(self.library, False, False)
+            self.workspace.pack2(self.timeline_area, False, False)
+            self.standard_center.pack_end(self.viewer, True, True, 0)
+        self.timeline_toolbar.set_orientation(Gtk.Orientation.VERTICAL if portrait else Gtk.Orientation.HORIZONTAL)
+        self.timeline_scroll.set_size_request(-1, 108 if portrait else 180)
+        self.viewer_toolbar.set_visible(portrait)
+        self.workspace.set_visible(not portrait)
+        self.portrait_split.set_visible(portrait)
+        self.workspace_mode = mode
+        self.workspace_items[mode].set_active(True)
+        self.apply_workspace_positions()
+        if expanded is not None:
+            scroll, focus = expanded['scroll'], expanded['focus']
+        self.restore_workspace_view(scroll, focus, expanded['pan'] if expanded is not None else None)
+
+    def use_project_workspace(self):
+        mode = self.preferences.get('portrait_workspace') if self.project['height'] > self.project['width'] else None
+        self.set_workspace('portrait' if mode == 'portrait' else 'standard')
+        self.cancel_workspace_restore()
+
+    def toggle_expanded_preview(self):
+        if self.busy:
+            return
+        saved = self._expanded_view
+        expanded = saved is None
+        portrait = self.workspace_mode == 'portrait'
+        if expanded:
+            self.remember_workspace_positions()
+            self._expanded_view = {
+                'zoom': self.canvas.preview_zoom,
+                'pan': (self.canvas.pan_x, self.canvas.pan_y),
+                'library': self.library.get_visible(),
+                'scroll': tuple(adj.get_value() for adj in self.workspace_scroll()),
+                'focus': self.get_focus(),
+            }
+            self.properties_popover.popdown()
+            self.canvas.reset_view()
+        else:
+            if self._preview_seek_drag:
+                self.preview_seek_end(self.preview_seek, None)
+            self._expanded_view = None
+            self.canvas.set_preview_zoom(saved['zoom'])
+        if portrait:
+            self.portrait_left.set_visible(not expanded)
+            self.viewer_toolbar.set_visible(not expanded)
+        else:
+            self.edit_tools.set_visible(not expanded)
+            self.timeline_area.set_visible(not expanded)
+            self.library.set_visible(not expanded and saved['library'])
+        self.playback.set_halign(Gtk.Align.FILL if expanded else Gtk.Align.CENTER)
+        self.preview_seek.set_visible(expanded)
+        self.restore_layout_button.set_visible(expanded)
+        if expanded:
+            self.update_preview_seek()
+            self.restore_layout_button.grab_focus()
+        else:
+            self.apply_workspace_positions()
+            self.restore_workspace_view(saved['scroll'], saved['focus'] or self.expand_preview_button, saved['pan'])
+
+    def update_preview_seek(self, duration=None):
+        if self._expanded_view is None:
+            return
+        if duration is None:
+            duration = self.timeline._ensure_layout()['duration']
+        self._preview_seek_sync = True
+        try:
+            adjustment = self.preview_seek.get_adjustment()
+            if adjustment.get_upper() != duration:
+                adjustment.set_upper(duration)
+            adjustment.set_step_increment(1 / self.project['fps'])
+            self.preview_seek.set_sensitive(duration > 0)
+            self.preview_seek.set_value(self.playhead)
+        finally:
+            self._preview_seek_sync = False
+
+    def preview_seek_begin(self, scale, event):
+        if event.button == 1 and not self._preview_seek_drag:
+            self._preview_seek_drag = True
+            self.begin_scrub()
+        return False
+
+    def preview_seek_changed(self, scale):
+        if not self._preview_seek_sync:
+            self.seek(scale.get_value())
+
+    def preview_seek_end(self, scale, event):
+        if self._preview_seek_drag:
+            self._preview_seek_drag = False
+            self.end_scrub(scale.get_value())
+        return False
+
     def toggle_library(self):
-        if self.library.get_visible():self.library.hide()
-        else:self.library.show();self.body.set_position(280)
+        shown = self.library.get_visible()
+        if shown:
+            self.remember_workspace_positions()
+        self.library.set_visible(not shown)
+        if self.workspace_mode == 'portrait':
+            self.portrait_library.set_visible(not shown)
+        if not shown:
+            self.apply_workspace_positions()
 
     def start_project(self,width,height):
+        if self._expanded_view is not None:
+            self.toggle_expanded_preview()
         self.recovery.clear()
         self.cancel_scrub()
         self.scrub_session.close()
@@ -1288,10 +1562,13 @@ class ClipCanvasWindow(Gtk.Window):
         self.canvas.reset_view()
         self.project=model.new_project(width,height);self.project_path=None;self.saved=json.dumps(self.project,sort_keys=True)
         self.selected=None;self.selection=set();self.history=[];self.future=[];self.preview_key=None;self.playhead=0
-        self.sync_project_widgets();self.stack.set_visible_child_name('editor');self.refresh()
+        self.sync_project_widgets();self.stack.set_visible_child_name('editor');self.use_project_workspace();self.refresh()
 
     def new(self):
         if self.busy or not self.confirm_discard():return
+        if self._expanded_view is not None:
+            self.toggle_expanded_preview()
+            self.cancel_workspace_restore()
         self.canvas.stop();self.stack.set_visible_child_name('welcome')
 
     def name_changed(self,w):
@@ -1308,6 +1585,7 @@ class ClipCanvasWindow(Gtk.Window):
         self.canvas.set_aspect(self.project['width'],self.project['height'])
 
     def format_changed(self,w):
+        w.set_tooltip_text(w.get_active_text())
         if self.name_lock or not w.get_active_id():return
         self.checkpoint();self.project['width'],self.project['height']=map(int,w.get_active_id().split('x'))
         self.canvas.set_aspect(self.project['width'],self.project['height']);self.changed()
@@ -1332,7 +1610,9 @@ class ClipCanvasWindow(Gtk.Window):
         self.update_title();self.refresh_assets();self.layer_tools.refresh();self.show_inspector();self.timeline.refresh()
         self.canvas.hide_placeholder=bool(self.project.get('layers'))
         self.canvas.queue_draw()
-        self.clock_label.set_text(f'{time_text(self.playhead)} / {time_text(model.project_duration(self.project))}')
+        duration = model.project_duration(self.project)
+        self.clock_label.set_text(f'{time_text(self.playhead)} / {time_text(duration)}')
+        self.update_preview_seek(duration)
         self.undo_button.set_sensitive(bool(self.history));self.redo_button.set_sensitive(bool(self.future))
         self.update_row_buttons()
 
@@ -2275,6 +2555,7 @@ class ClipCanvasWindow(Gtk.Window):
         total=self.timeline._ensure_layout()['duration']
         text=f'{time_text(seconds)} / {time_text(total)}'
         if self.clock_label.get_text()!=text:self.clock_label.set_text(text)
+        self.update_preview_seek(total)
         self.timeline.redraw_playhead(before,seconds)
 
     def playback_loading(self,loading):
@@ -2307,6 +2588,7 @@ class ClipCanvasWindow(Gtk.Window):
         seconds=max(0,min(seconds,max(0,total-1/self.project['fps'])))
         before=self.playhead
         self.playhead=seconds;self.clock_label.set_text(f'{time_text(seconds)} / {time_text(total)}');self.timeline.redraw_playhead(before,seconds);self.canvas.queue_draw()
+        if not self._preview_seek_drag:self.update_preview_seek(total)
         self._position_target=seconds
         self._position_target_until=GLib.get_monotonic_time()+1000000
         if not self.canvas.playing and not self.preview_key:self.preview_label.set_text('Seeking…')
@@ -2607,10 +2889,12 @@ class ClipCanvasWindow(Gtk.Window):
         if not path:return
         try:project=model.load_project(path)
         except Exception as e:self.error(str(e));return
+        if self._expanded_view is not None:
+            self.toggle_expanded_preview()
         self.canvas.set_still(None);self.canvas.reset_view();self.project=project;self.project_path=path;self.saved=json.dumps(project,sort_keys=True)
         self.recovery.clear();self.cancel_scrub()
         self.history=[];self.future=[];self.selected=None;self.selection.clear();self.preview_key=None;self.playhead=0
-        self.sync_project_widgets();self.stack.set_visible_child_name('editor');self.refresh()
+        self.sync_project_widgets();self.stack.set_visible_child_name('editor');self.use_project_workspace();self.refresh()
         for kind in ('clips','audio'):
             for item in project[kind]:self.load_asset(item,kind)
         for asset in project.get('assets',[]):
@@ -2649,9 +2933,11 @@ class ClipCanvasWindow(Gtk.Window):
         response=dialog.run();index=combo.get_active();dialog.destroy()
         if response!=Gtk.ResponseType.OK:return
         old,project,original=choices[index]
+        if self._expanded_view is not None:
+            self.toggle_expanded_preview()
         self.cancel_scrub();self.canvas.set_still(None);self.canvas.reset_view();self.project=project;self.project_path=original;self.saved=''
         self.selected=None;self.selection=set();self.history=[];self.future=[];self.preview_key=None;self.playhead=0
-        self.sync_project_widgets();self.stack.set_visible_child_name('editor');self.refresh()
+        self.sync_project_widgets();self.stack.set_visible_child_name('editor');self.use_project_workspace();self.refresh()
         for kind in ('clips','audio'):
             for item in project[kind]:self.load_asset(item,kind)
         # Preserve the previous snapshot until a new one has been saved successfully.
@@ -2775,8 +3061,14 @@ class ClipCanvasWindow(Gtk.Window):
         ctrl=event.state&Gdk.ModifierType.CONTROL_MASK;shift=event.state&Gdk.ModifierType.SHIFT_MASK
         name=Gdk.keyval_name(event.keyval).lower();focus=self.get_focus()
         typing=isinstance(focus,(Gtk.Entry,Gtk.SpinButton,Gtk.TextView))
+        if name=='escape' and self.properties_popover.get_mapped():
+            self.properties_popover.popdown();return True
         if self.crop_tools.active and not typing and name in ('return','kp_enter','escape'):
             self.crop_tools.finish(cancel_drag=name=='escape');return True
+        if name=='escape' and self._expanded_view is not None:
+            if self._preview_seek_drag:self.preview_seek_end(self.preview_seek,None)
+            else:self.toggle_expanded_preview()
+            return True
         if ctrl:
             if name=='s':self.save_as() if shift else self.save();return True
             if name=='o':self.open_project();return True
@@ -2802,6 +3094,7 @@ class ClipCanvasWindow(Gtk.Window):
         self.cleanup();Gtk.main_quit();return False
 
     def cleanup(self):
+        self.cancel_workspace_restore()
         self._asset_cancel.set()
         self.layer_tools.stop_sound_preview()
         for timer in (self.autosave_timer,self.scrub_timer):

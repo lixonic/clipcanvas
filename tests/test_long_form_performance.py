@@ -190,6 +190,65 @@ class LongFormPerformanceTests(unittest.TestCase):
                 # Allow <= 2 LSB (16-bit PCM) float rounding from shifted afade/acompressor envelopes.
                 self._assert_audio_parity(act_a, ref_a[round(start * 48000) * 4:], max_sample_diff=2)
 
+    def test_long_audio_fades_match_at_seek_and_window_boundary(self):
+        for use_audio_track in (False, True):
+            with self.subTest(use_audio_track=use_audio_track):
+                project = model.new_project(160, 90)
+                clip = model.new_clip(self.v_long)
+                project['clips'] = [clip]
+                item = clip
+                if use_audio_track:
+                    clip['volume'] = 0
+                    item = model.new_audio(self.v_long)
+                    item['transition_fade_out'] = 14.0
+                    project['audio'] = [item]
+                item['fade_out'] = 16.0
+                engine._source_rate(project)
+                self.assertTrue(lazy_preview.supported(project))
+                _, reference = self._reference_streams(project, 'long_fade')
+                for start in (0.0, 22.0):
+                    with self.subTest(start=start):
+                        actual = b''.join(lazy_preview.audio(project, start, threading.Event()))
+                        expected = reference[round(start * lazy_preview.RATE) * 4:]
+                        self._assert_audio_parity(actual, expected, max_sample_diff=2)
+
+    def test_three_hour_dense_project_round_trip_split_and_preview(self):
+        project = model.new_project(160, 90)
+        clip = model.new_clip(self.v_long)
+        clip['out'] = 20.0
+        project['clips'] = [dict(clip, id=f'clip-{index}') for index in range(540)]
+        project['clips'][-2].update(transition='fade', transition_duration=.5)
+        engine._source_rate(project)
+        target = self.root / 'three-hours.clip'
+        model.save_project(project, target)
+        project = model.load_project(target)
+
+        index = 500
+        at = model.timeline(project)[index]['start'] + 10
+        edited = model.split_item(project, 'clips', index, at)
+        self.assertEqual(len(edited['clips']), 541)
+        self.assertEqual(model.project_duration(edited), model.project_duration(project))
+        self.assertEqual([c['in'] for c in edited['clips'][index:index + 2]], [0, 10])
+        model.save_project(edited, target)
+        self.assertEqual(len(model.load_project(target)['clips']), 541)
+
+        start = 10740
+        expected = engine.preview_frame(edited, start, preview_edge=0)
+        self.assertEqual((expected['width'], expected['height']), (160, 90))
+        cancel = threading.Event()
+        with self.subTest(stream='video'):
+            stream = lazy_preview.video(edited, start, 0, cancel)
+            try:
+                self.assertEqual(len(next(stream)), 160 * 90 * 3 // 2)
+            finally:
+                stream.close()
+        with self.subTest(stream='audio'):
+            stream = lazy_preview.audio(edited, start, cancel)
+            try:
+                self.assertTrue(any(next(stream)))
+            finally:
+                stream.close()
+
     def test_caption_sprite_lru_cache_reuses_sprites_across_runs(self):
         p = model.new_project(160, 90)
         p['clips'] = [model.new_card('#112233', 6.0)]

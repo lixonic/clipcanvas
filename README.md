@@ -1,4 +1,4 @@
-# ClipCanvas 0.25.1
+# ClipCanvas 0.26.0
 
 A fast, offline desktop video editor for Ubuntu. Pick a canvas, arrange clips, add transitions, captions, color grades, and audio layers, and export—with no account, cloud upload, subscription, or watermark.
 
@@ -10,12 +10,12 @@ A fast, offline desktop video editor for Ubuntu. Pick a canvas, arrange clips, a
 
 ## Install on Ubuntu
 
-1. Download [`clipcanvas_0.25.1_all.deb`](installers/ubuntu/clipcanvas_0.25.1_all.deb) ([SHA-256 checksum](installers/ubuntu/SHA256SUMS.txt)). On GitHub, use **Download raw file**.
+1. Download [`clipcanvas_0.26.0_all.deb`](installers/ubuntu/clipcanvas_0.26.0_all.deb) ([SHA-256 checksum](installers/ubuntu/SHA256SUMS.txt)). On GitHub, use **Download raw file**.
    *(Recent CI builds are also available under [GitHub Actions artifacts](https://github.com/lixonic/clipcanvas/actions) for 14 days.)*
 2. Double-click the `.deb` file in your software installer, or run:
 
    ```sh
-   sudo apt install ./clipcanvas_0.25.1_all.deb
+   sudo apt install ./clipcanvas_0.26.0_all.deb
    ```
 
 3. Launch **ClipCanvas** from the Ubuntu applications menu (or run `clipcanvas`).
@@ -55,6 +55,7 @@ To uninstall later, use Ubuntu's app manager or run `sudo apt remove clipcanvas`
    Drag audio clips across lanes or drag their waveform fade handles. Right-click any audio or video clip for **Audio → Volume and fades…**, **Extract audio**, or **Voice effects…**.
 6. **Preview & export**
    Press **Space** to play/pause or drag the playhead to scrub. Switch the preview selector above the canvas between **Full resolution**, **HD preview**, and **Fast preview** as needed—exports always render from your original files at full canvas resolution. Click **Export** to save an **MP4** or **Lossless master MKV**.
+   Choose **Expand preview** beside **Fit** to inspect the whole frame with a seek bar. Press **Esc** or choose **Restore layout** to return to editing. For a full-height viewer beside the timeline, open the project menu and choose **Workspace → Portrait**.
 
 ---
 

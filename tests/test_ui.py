@@ -390,6 +390,141 @@ class DesktopWorkflowTests(unittest.TestCase):
             w.cleanup();w.destroy()
             while Gtk.events_pending():Gtk.main_iteration_do(False)
 
+    def test_expanded_preview_restores_editor_and_keeps_live_stream(self):
+        from clipcanvas import live_player
+
+        w = ClipCanvasWindow(recovery_dir=self.fixtures.root/'expanded-preview')
+        try:
+            w.start_project(180, 320)
+            w.project['clips'] = [model.new_card(duration=60)]
+            w.changed()
+            w.select('clips', 0, seek=False, reveal=False)
+            w.toggle_library()
+            self.pump(lambda: w.canvas.get_mapped() and not w._scrub_settling and w.canvas.frame is not None)
+            before = copy.deepcopy(w.project)
+            w.workspace.set_position(420)
+            self.pump(lambda: w.canvas.get_allocated_height() < 550)
+            fit_height = w.canvas._view_rect()[3]
+            scroll = w.timeline_scroll.get_hadjustment()
+            scroll.set_value(250)
+            w.canvas.set_preview_zoom(2)
+            w.canvas.pan_y = 40
+            w.canvas.grab_focus()
+
+            description = live_player.pipeline_description
+            with mock.patch.object(live_player, 'pipeline_description',
+                                   side_effect=lambda: description('fakesink sync=true')):
+                w.toggle_play()
+                self.pump(lambda: w.playhead > .1)
+                stream = w.canvas._live
+                at = w.playhead
+                split = w.workspace.get_position()
+                w.expand_preview_button.clicked()
+                self.pump(lambda: w.playhead > at and w.canvas._view_rect()[3] > fit_height)
+                self.assertIs(w.canvas._live, stream)
+                self.assertEqual(w.canvas.preview_zoom, 1)
+                self.assertEqual(w.canvas.canvas_rect, w.canvas.viewport_rect)
+                self.assertTrue(w.preview_seek.get_mapped())
+                self.assertTrue(w.restore_layout_button.has_focus() or w.get_focus() is w.restore_layout_button)
+                with mock.patch.object(w, 'seek', wraps=w.seek) as seek:
+                    w.on_position(w.playhead + .1, 60)
+                    seek.assert_not_called()
+                w.preview_seek_begin(w.preview_seek, SimpleNamespace(button=1))
+                w.preview_seek.set_value(5)
+                w.preview_seek_end(w.preview_seek, None)
+                self.pump(lambda: w.canvas.playing and w.playhead > 5.05)
+                stream = w.canvas._live
+                w.keypress(w, SimpleNamespace(keyval=Gdk.KEY_Escape, state=0))
+                self.pump(lambda: not w._workspace_restore_id and w.timeline_area.get_mapped())
+                self.assertIs(w.canvas._live, stream)
+            self.assertEqual((w.canvas.preview_zoom, w.canvas.pan_y), (2, 40))
+            self.assertEqual(w.workspace.get_position(), split)
+            self.assertEqual(scroll.get_value(), 250)
+            self.assertFalse(w.library.get_visible())
+            self.assertIs(w.get_focus(), w.canvas)
+            self.assertEqual(w.selected, ('clips', 0))
+            self.assertEqual(w.project, before)
+            self.assertFalse(w.history)
+        finally:
+            w.cleanup(); w.destroy()
+            while Gtk.events_pending(): Gtk.main_iteration_do(False)
+
+    def test_portrait_workspace_switches_live_widgets_and_persists(self):
+        from clipcanvas import live_player
+
+        directory = self.fixtures.root/'portrait-workspace'
+        w = ClipCanvasWindow(recovery_dir=directory)
+        try:
+            w.resize(1366, 768)
+            w.start_project(180, 320)
+            w.project['clips'] = [model.new_card(duration=4), model.new_card(duration=6)]
+            w.changed()
+            self.pump(lambda: w.canvas.get_mapped() and w.canvas.get_allocated_width() > 320)
+            canvas, timeline = w.canvas, w.timeline
+            standard_height = canvas._view_rect()[3]
+            description = live_player.pipeline_description
+            with mock.patch.object(live_player, 'pipeline_description',
+                                   side_effect=lambda: description('fakesink sync=true')):
+                w.toggle_play()
+                self.pump(lambda: w.playhead > .1)
+                stream, at = canvas._live, w.playhead
+                w.workspace_items['portrait'].set_active(True)
+                self.pump(lambda: (canvas._view_rect()[3] > standard_height
+                                   and w.playhead > at and not w._workspace_restore_id))
+                self.assertIs(canvas._live, stream)
+                w.toggle_play()
+            self.assertIs(canvas.get_parent(), w.viewer)
+            self.assertIs(w.viewer.get_parent(), w.portrait_split)
+            self.assertIs(w.timeline_area.get_parent(), w.portrait_body)
+            self.assertIs(w.timeline, timeline)
+            self.assertEqual(canvas.canvas_rect, canvas.viewport_rect)
+            width = w.portrait_split.get_position() - 30
+            w.portrait_split.set_position(width)
+            w.toggle_library()
+            w.select('clips', 1, seek=False)
+            w.open_properties('Timing')
+            self.pump(w.properties_popover.get_mapped)
+            self.assertIs(w.properties_popover.get_relative_to(), w.edit_button)
+            w.keypress(w, SimpleNamespace(keyval=Gdk.KEY_Escape, state=0))
+            w.expand_preview_button.grab_focus()
+            self.assertTrue(w.activate_focus())
+            self.pump(lambda: not w.portrait_left.get_mapped())
+            w.restore_layout_button.clicked()
+            self.pump(lambda: w.portrait_left.get_mapped() and not w._workspace_restore_id)
+            self.assertFalse(w.library.get_visible())
+            w.workspace_items['standard'].set_active(True)
+            self.assertIs(w.timeline_area.get_parent(), w.workspace)
+            w.workspace_items['portrait'].set_active(True)
+            self.pump(lambda: not w._workspace_restore_id)
+            self.assertEqual(w.portrait_split.get_position(), width)
+            self.assertEqual(w.selected, ('clips', 1))
+            self.assertEqual(w.preferences.get('portrait_workspace'), 'portrait')
+            w.seek(7)
+            w.split_button.clicked()
+            self.assertEqual([model.clip_duration(clip) for clip in w.project['clips']], [4, 3, 3])
+            w.undo_button.clicked()
+            self.assertEqual([model.clip_duration(clip) for clip in w.project['clips']], [4, 6])
+        finally:
+            w.cleanup(); w.destroy()
+            while Gtk.events_pending(): Gtk.main_iteration_do(False)
+
+        w = ClipCanvasWindow(recovery_dir=directory)
+        try:
+            portrait_project = self.fixtures.root/'portrait-workspace.clip'
+            landscape_project = self.fixtures.root/'standard-workspace.clip'
+            model.save_project(model.new_project(1080, 1920), portrait_project)
+            model.save_project(model.new_project(1920, 1080), landscape_project)
+            w.open_project(str(portrait_project))
+            self.assertEqual(w.workspace_mode, 'portrait')
+            w.expand_preview_button.clicked()
+            w.open_project(str(landscape_project))
+            self.assertEqual(w.workspace_mode, 'standard')
+            self.assertIsNone(w._expanded_view)
+            self.assertEqual(w.preferences.get('portrait_workspace'), 'portrait')
+        finally:
+            w.cleanup(); w.destroy()
+            while Gtk.events_pending(): Gtk.main_iteration_do(False)
+
     def test_preview_zoom_pan_fit_and_layer_coordinates_leave_project_unchanged(self):
         w=ClipCanvasWindow(recovery_dir=self.fixtures.root/'zoom-preview-recovery')
         try:

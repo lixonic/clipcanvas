@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import queue
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -82,6 +83,31 @@ def _fraction(value):
             return 0.0
 
 
+def _wav_pcm_seekable(path, size):
+    """Check the PCM byte rate and alignment used by FFmpeg's WAV seeker."""
+    try:
+        with open(path, 'rb') as source:
+            header = source.read(12)
+            if header[:4] not in (b'RIFF', b'RF64') or header[8:] != b'WAVE':
+                return False
+            while source.tell() + 8 <= size:
+                chunk, length = struct.unpack('<4sI', source.read(8))
+                if chunk == b'fmt ' and length >= 16 and source.tell() + length <= size:
+                    encoding, channels, rate, byte_rate, alignment, bits = struct.unpack(
+                        '<HHIIHH', source.read(16)
+                    )
+                    return (encoding in (1, 3, 0xfffe) and channels > 0 and rate > 0
+                            and bits in (8, 16, 24, 32, 64)
+                            and alignment == channels * (bits // 8)
+                            and byte_rate == rate * alignment)
+                if chunk == b'data':
+                    break
+                source.seek(length + (length % 2), os.SEEK_CUR)
+    except (OSError, struct.error):
+        return False
+    return False
+
+
 @lru_cache(maxsize=256)
 def _probe_cached(path, size, mtime):
     binary, env = _tool("ffprobe")
@@ -118,6 +144,8 @@ def _probe_cached(path, size, mtime):
         if abs(float(rotation)) % 180 > 45:
             width, height = height, width
         sar = _fraction(str(video.get("sample_aspect_ratio", "1:1")).replace(":", "/")) or 1
+        format_name = data.get('format', {}).get('format_name', '')
+        pcm_codecs = ('pcm_u8', 'pcm_s16le', 'pcm_s24le', 'pcm_s32le', 'pcm_f32le', 'pcm_f64le')
         return {"duration": max(durations), "width": width, "height": height,
                 "has_audio": bool(audios), "has_video": bool(videos),
                 "fps": _fraction(video.get("avg_frame_rate", "0/1")) or _fraction(video.get("r_frame_rate", "0/1")),
@@ -126,7 +154,10 @@ def _probe_cached(path, size, mtime):
                 "audio_index": audios[0].get("index", 0) if audios else None,
                 "audio_sample_rate": int(audios[0].get("sample_rate", 48000)) if audios else 0,
                 "audio_channels": int(audios[0].get("channels", 1)) if audios else 0,
-                "format_name": data.get('format', {}).get('format_name', ''),
+                "format_name": format_name,
+                "wav_pcm_seekable": (format_name == 'wav' and len(audios) == 1
+                                     and audios[0].get('codec_name') in pcm_codecs
+                                     and _wav_pcm_seekable(path, size)),
                 "decoded_sample_aspect_ratio": 1/sar if abs(float(rotation)) % 180 > 45 else sar,
                 "sample_aspect_ratio": sar}
     except (ValueError, TypeError, KeyError) as error:

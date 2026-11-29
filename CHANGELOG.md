@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.26.0 — 2026-11-29
+
+- Add **Expand preview** with a seek bar and a restore action, and a **Portrait** workspace with a full-height viewer and adjustable dividers.
+- Preserve long audio fades across preview seeks and window boundaries. Seek directly in eligible PCM WAV soundtrack items.
+- Accept up to 600 clips on the main timeline. Dense exports still use a single FFmpeg graph.
+
 ## 0.25.1 — 2026-11-28
 
 - Fix sustained playback lag and audio/video drift on full-resolution timelines with effects (color grading, tracked watermark removal, and short faded cards):

@@ -12,7 +12,7 @@ import wave
 import threading
 import struct
 
-from clipcanvas import engine, model
+from clipcanvas import engine, lazy_preview, model
 
 
 class WavSoundtrackTests(unittest.TestCase):
@@ -55,6 +55,58 @@ class WavSoundtrackTests(unittest.TestCase):
                           "volume": 0.5, "fade_in": 0.2, "fade_out": 0.2})
             project["audio"].append(track)
         return project
+
+    def test_windowed_wav_seek_matches_continuous_audio(self):
+        for rate in (44100, 48000):
+            with self.subTest(rate=rate):
+                source = self.root / f'window-noise-{rate}.wav'
+                subprocess.run([
+                    self.ffmpeg, '-v', 'error', '-f', 'lavfi', '-i',
+                    f'anoisesrc=r={rate}:d=24:seed=42', '-c:a', 'pcm_s24le', str(source),
+                ], env=self.env, check=True)
+                project = model.new_project(160, 90)
+                project['clips'] = [model.new_card(duration=23)]
+                track = model.new_audio(source)
+                track.update({'in': .071275, 'start': .137, 'fade_out': 8.0})
+                project['audio'] = [track]
+                reference = subprocess.check_output([
+                    self.ffmpeg, '-v', 'error', '-i', 'pipe:0', '-vn',
+                    '-f', 's16le', 'pipe:1',
+                ], input=b''.join(engine.live_stream(project, preview_edge=0)), env=self.env)
+
+                result = b''.join(lazy_preview.audio(project, 0, threading.Event()))
+                self.assert_pcm_matches(result, reference)
+
+                start = 19.25
+                start_sample = round(start * lazy_preview.RATE)
+                rows = model.timeline(project)
+                args, _ = lazy_preview._build_audio_window_graph(
+                    project, rows, [track], 23, start_sample, 23 * lazy_preview.RATE,
+                    self.root, threading.Event(),
+                )
+                self.assertGreater(float(args[args.index('-ss') + 1]), 18)
+                result = b''.join(lazy_preview.audio(project, start, threading.Event()))
+                expected = reference[start_sample * lazy_preview.BYTES_PER_SAMPLE_FRAME:]
+                self.assert_pcm_matches(result, expected)
+
+                # A stale rate field should still use the full-decode fallback.
+                broken = self.root / f'window-stale-rate-{rate}.wav'
+                data = bytearray(source.read_bytes())
+                struct.pack_into('<I', data, 28, rate * 4)
+                broken.write_bytes(data)
+                track['path'] = str(broken)
+                args, _ = lazy_preview._build_audio_window_graph(
+                    project, rows, [track], 23, start_sample, 23 * lazy_preview.RATE,
+                    self.root, threading.Event(),
+                )
+                self.assertNotIn('-ss', args)
+                self.assertEqual(b''.join(lazy_preview.audio(project, start, threading.Event())), expected)
+
+    def assert_pcm_matches(self, actual, expected):
+        self.assertEqual(len(actual), len(expected))
+        actual_samples = array.array('h', actual)
+        expected_samples = array.array('h', expected)
+        self.assertLessEqual(max(abs(a - b) for a, b in zip(actual_samples, expected_samples)), 2)
 
     def test_wav_import_waveform_and_project_roundtrip(self):
         for name, _, _, channels, _ in self.FORMATS:

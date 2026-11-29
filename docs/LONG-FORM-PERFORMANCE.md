@@ -97,3 +97,20 @@ Reference environment: **Intel Core i3-10110U @ 2.10 GHz (4 threads)**, Ubuntu 2
 | `sound_mix` 180 min cue-free `[0..12 s]` / active `[10740..10752 s]` | ~4,150 MB WAV | 0.26 ms (0 MB) / 70.6 ms (4.39 MB) |
 | Dense 180 min timeline playhead-strip `draw()` (median / p95) | 3.60 ms / 11.70 ms | 0.21 ms / 0.31 ms |
 | Dense 180 min timeline viewport `draw()` (median / p95) | 4.90 ms / 7.00 ms | 0.20 ms / 0.26 ms |
+
+### Dense project capacity
+
+Projects accept up to 600 clips in the main sequence and 200 independent
+soundtrack items. This fits the 540 twenty-second clips used in the three-hour
+audit fixture and leaves room for additional splits. The regression check saves
+and reopens the project, splits a late clip and verifies paused and windowed
+preview near the end. In one 1080p benchmark run at 2:59:00 with 2,000 captions,
+warm Fast preview reached the native sinks in 320 ms for picture and 480 ms
+for audio.
+
+Full export and rendered preview still use a single FFmpeg composition graph.
+A 540-input export stress test at 96×64 hit a decoder-thread allocation error
+under an address-space limit. A second run peaked at about 1.51 GiB resident
+memory and had 1,486 threads at one sample before it was stopped. Export
+capacity at the new clip limit still depends on the material and machine.
+Bounded export needs separate implementation and validation.

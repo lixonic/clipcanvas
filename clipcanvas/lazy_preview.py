@@ -378,21 +378,14 @@ def _audio_preroll(item):
 
 
 def _shifted_audio_fades(item, audible_length, seek_out):
-    """Adjust fade_in/fade_out timestamps when seeking into an audio item."""
-    filters = []
-    remaining = max(0.0, audible_length - seek_out)
-    for prefix in ('', 'transition_'):
-        fade_in = min(float(item.get(prefix + 'fade_in', 0)), audible_length)
-        fade_out = min(float(item.get(prefix + 'fade_out', 0)), audible_length)
-        if fade_in > seek_out:
-            filters.append(f"afade=t=in:st=0:d={engine._fmt(fade_in - seek_out)}")
-        if fade_out > 0:
-            fade_out_start = audible_length - fade_out - seek_out
-            if fade_out_start <= 0:
-                filters.append(f"afade=t=out:st=0:d={engine._fmt(max(0.001, remaining))}")
-            elif fade_out_start < remaining:
-                filters.append(f"afade=t=out:st={engine._fmt(fade_out_start)}:d={engine._fmt(fade_out)}")
-    return filters
+    """Evaluate the shared fade envelopes at the original item time."""
+    fades = engine._audio_fades(item, audible_length)
+    offset = round(seek_out * RATE)
+    if not fades or not offset:
+        return fades
+    # afade evaluates each sample at its timestamp. Restore the local
+    # timestamps before the window aligns and mixes its audio inputs.
+    return [f'asettb=1/{RATE}', f'asetpts=PTS+{offset}', *fades, f'asetpts=PTS-{offset}']
 
 
 def _processed_audio_shifted(item, length, audible_length, seek_out, max_output_duration):
@@ -532,8 +525,15 @@ def _build_audio_window_graph(project, rows, merged_tracks, total, s0, s1, scrat
         preroll = _audio_preroll(track)
         fade_in_max = max(float(track.get('fade_in', 0)), float(track.get('transition_fade_in', 0)))
         seek_out = 0.0
-        if (metadata.get('format_name') != 'wav'
-                and local_offset > max(preroll, fade_in_max) + 1.5):
+        is_wav = metadata.get('format_name') == 'wav'
+        source_rate = metadata['audio_sample_rate']
+        if (is_wav and metadata.get('wav_pcm_seekable') and speed == 1
+                and not audio_effects.active(track) and local_offset > preroll + 1.5):
+            # Start on a sample shared by the source and output clocks to
+            # preserve resampling phase relative to the original trim.
+            step = RATE // math.gcd(source_rate, RATE)
+            seek_out = math.floor((local_offset - preroll) * RATE / step) * step / RATE
+        elif not is_wav and local_offset > max(preroll, fade_in_max) + 1.5:
             seek_out = math.floor((local_offset - preroll) * RATE / 1024) * 1024 / RATE if abs(speed - 1.0) <= 1e-6 else local_offset - preroll
 
         eff_start = t_start + seek_out
@@ -541,10 +541,12 @@ def _build_audio_window_graph(project, rows, merged_tracks, total, s0, s1, scrat
         input_idx = args.count('-i')
         if seek_out > 0:
             source_in = track.get('in', 0.0) + seek_out * speed
+            if is_wav:
+                source_in = (round(track.get('in', 0.0) * source_rate)
+                             + round(seek_out * source_rate)) / source_rate
             read_dur = min(track['out'] - source_in, needed_timeline * speed)
             args += ['-threads', '1', '-vn', '-ss', engine._fmt(source_in),
                      '-t', engine._fmt(max(0.01, read_dur)), '-i', track['path']]
-            source_trim = ''
             parts = [
                 f"[{input_idx}:{metadata['audio_index']}]aresample={RATE}",
                 'aformat=sample_fmts=fltp:channel_layouts=stereo',
@@ -553,10 +555,7 @@ def _build_audio_window_graph(project, rows, merged_tracks, total, s0, s1, scrat
             parts.extend(_processed_audio_shifted(track, length, audible_length, seek_out, min(length - seek_out, needed_timeline)))
         else:
             clamped = dict(track)
-            if metadata.get('format_name') != 'wav':
-                clamped['out'] = min(track['out'], track.get('in', 0.0) + needed_timeline * speed)
-            else:
-                clamped['out'] = min(track['out'], track.get('in', 0.0) + needed_timeline * speed)
+            clamped['out'] = min(track['out'], track.get('in', 0.0) + needed_timeline * speed)
             source_args, source_trim = engine._audio_input(clamped, metadata)
             # Ensure video stream decoding is disabled if audio came from a video file.
             source_args = [value for arg in source_args for value in (['-vn', arg] if arg == '-i' else [arg])]

@@ -28,6 +28,8 @@ PROJECT_VERSION = 8
 IMAGE_MOTIONS = ('none', 'zoom_in', 'zoom_out')
 AUDIO_FADES = ("fade_in", "fade_out", "transition_fade_in", "transition_fade_out")
 MAX_TIMELINE_SECONDS = 86400 * 7
+MAX_CLIPS = 600
+MAX_SOUNDTRACKS = 200
 
 def animation_defaults():
     return {'enter':'none','exit':'none','duration':.5,'direction':'left',
@@ -345,12 +347,13 @@ def validate_project(project, check_files=True, require_clips=False):
     _number(project.get("fps", 30), "Frame rate", 1, 240)
     _text(project.get("name", ""), "The project name", 1000)
     track_layout.validate_order(project.get('timeline_order', []))
-    for group in ("clips", "audio"):
+    for group, maximum, item_name in (("clips", MAX_CLIPS, "clips"),
+                                      ("audio", MAX_SOUNDTRACKS, "soundtracks")):
         items = project.get(group)
         if not isinstance(items, list):
             raise ValueError(f"The project {group} list is missing or invalid.")
-        if len(items) > 200:
-            raise ValueError("Please use no more than 200 clips or soundtracks per project.")
+        if len(items) > maximum:
+            raise ValueError(f"Please use no more than {maximum} {item_name} per project.")
         for index, item in enumerate(items):
             label = f"{'Clip' if group == 'clips' else 'Soundtrack'} {index + 1}"
             if not isinstance(item, dict):
