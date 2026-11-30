@@ -1177,7 +1177,17 @@ def _graph(project, preview=False, scratch=None, audio_only=False, cancel=None, 
                 source_start=source_start,
                 source_end=source_end,
             )
-        if clip.get('watermark_region') and not audio_only:
+        if clip.get('watermark_magic') and not audio_only:
+            source_start = clip.get('in', 0) + seek * speed
+            source_end = clip['out']
+            if window_end is not None:
+                clip_start = (global_rows[index]['start'] if global_rows is not None else origin + rows[index]['start'])
+                source_end = min(source_end, clip.get('in', 0) + max(0.05, window_end - clip_start + 2 / fps) * speed)
+            repair.extend(watermark.magic_region_filters(
+                clip['watermark_magic'], metadata, scratch, prefix=f'wm{index}_',
+                source_path=clip.get('path'), source_start=source_start, source_end=source_end,
+            ))
+        elif clip.get('watermark_region') and not audio_only:
             repair.extend(watermark.region_filters(clip['watermark_region'], metadata))
         preparation = _with_grading(repair, framing, clip, scratch, f'cg{index}_')
         if index == 0 and exact_pts_seek:
@@ -1791,7 +1801,8 @@ def render_track_sample(item, output, with_effects=True, audible_length=None, se
         except FileNotFoundError:pass
 
 
-def thumbnail(path, output, at=0, width=320, height=180, watermark_region=None):
+def thumbnail(path, output, at=0, width=320, height=180, watermark_region=None,
+              watermark_magic=None, watermark_magic_preview=None):
     """Write a thumbnail inside the requested bounds, without padding.
 
     Its real aspect ratio lets the UI apply the same fit/crop as the renderer.
@@ -1800,7 +1811,6 @@ def thumbnail(path, output, at=0, width=320, height=180, watermark_region=None):
     meta = probe(path)
     if not meta["has_video"]:
         raise RenderError("This file has no video thumbnail.")
-    repair = watermark.region_filters(watermark_region, meta) if watermark_region else []
     at = max(0, min(float(at), max(0, meta["duration"] - 0.08)))
     output = Path(output).expanduser().resolve()
     source = Path(path).expanduser().resolve()
@@ -1808,11 +1818,27 @@ def thumbnail(path, output, at=0, width=320, height=180, watermark_region=None):
         raise RenderError("A thumbnail cannot replace its source video.")
     output.parent.mkdir(parents=True, exist_ok=True)
     try:
-        result = subprocess.run([binary, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-threads", "1",
-                                 "-ss", _fmt(at), "-i", str(Path(path).resolve()), "-map", f"0:{meta['video_index']}",
-                                 "-frames:v", "1", "-vf", ",".join(repair + [f"scale=trunc(iw*sar/2)*2:ih,setsar=1,scale={int(width)}:{int(height)}:force_original_aspect_ratio=decrease,setsar=1"]),
-                                 "-threads", "1", "-update", "1", str(output)],
-                                capture_output=True, text=True, env=env, timeout=30)
+        with tempfile.TemporaryDirectory(prefix="clipcanvas-thumb-") as scratch:
+            if watermark_magic_preview:
+                repair = watermark.preview_magic_overlay_filter(
+                    path, watermark_magic_preview, at, meta, scratch, prefix="wmthumb_",
+                )
+            elif watermark_magic:
+                fps = max(1.0, float(meta.get("fps") or 30.0))
+                repair = watermark.magic_region_filters(
+                    watermark_magic, meta, scratch, prefix="wmthumb_",
+                    source_path=path, source_start=at,
+                    source_end=min(float(meta["duration"]), at + 2.0 / fps),
+                )
+            elif watermark_region:
+                repair = watermark.region_filters(watermark_region, meta)
+            else:
+                repair = []
+            result = subprocess.run([binary, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-threads", "1",
+                                     "-ss", _fmt(at), "-i", str(Path(path).resolve()), "-map", f"0:{meta['video_index']}",
+                                     "-frames:v", "1", "-vf", ",".join(repair + [f"scale=trunc(iw*sar/2)*2:ih,setsar=1,scale={int(width)}:{int(height)}:force_original_aspect_ratio=decrease,setsar=1"]),
+                                     "-threads", "1", "-update", "1", str(output)],
+                                    capture_output=True, text=True, env=env, timeout=30)
         if result.returncode or not output.is_file():
             raise RenderError(f"Could not create the thumbnail: {result.stderr[-600:]}")
         return str(output)

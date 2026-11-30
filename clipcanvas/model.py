@@ -397,6 +397,10 @@ def validate_project(project, check_files=True, require_clips=False):
                     from . import watermark
                     if is_still(item):raise ValueError('Watermark repair requires a video clip.')
                     watermark.validate_region(item['watermark_region'])
+                if 'watermark_magic' in item:
+                    from . import watermark
+                    if is_still(item):raise ValueError('Watermark repair requires a video clip.')
+                    watermark.validate_magic_region(item['watermark_magic'])
                 if 'color_grade' in item:color_grading.validate(item['color_grade'])
                 _number(item.get('source_fps', 0), f'{label} original frame rate', 0, 240)
                 for key in ("video_fade_in", "video_fade_out"):

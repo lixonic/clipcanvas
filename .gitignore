@@ -1,6 +1,7 @@
 # Python caches and local environments
 __pycache__/
 *.py[cod]
+clipcanvas/_magic_fill.so
 .venv/
 venv/
 .pytest_cache/

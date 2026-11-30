@@ -860,5 +860,922 @@ def region_filters(region, metadata):
     return [repair]
 
 
+def _region_pixel_box(region, width, height):
+    from math import floor, ceil
+    left, top, right, bottom = region
+    x = max(0, min(width - 1, floor(left * width)))
+    y = max(0, min(height - 1, floor(top * height)))
+    w = max(1, min(width - x, ceil(right * width) - x))
+    h = max(1, min(height - y, ceil(bottom * height) - y))
+    return x, y, w, h
+
+
+def _magic_roi_params(region, width, height, feather=None):
+    x, y, w, h = _region_pixel_box(region, width, height)
+    pad = max(84, round(max(w, h) * 1.25))
+    rx0, ry0 = max(0, x - pad), max(0, y - pad)
+    rx1, ry1 = min(width, x + w + pad), min(height, y + h + pad)
+    roi_w, roi_h = rx1 - rx0, ry1 - ry0
+    bx, by = x - rx0, y - ry0
+    if feather is None:
+        feather = max(4, min(14, min(w, h) // 7))
+    feather = int(max(0, min(64, feather)))
+    touch_flags = (
+        (1 if x == 0 else 0) |
+        (2 if y == 0 else 0) |
+        (4 if x + w >= width else 0) |
+        (8 if y + h >= height else 0)
+    )
+    return x, y, w, h, rx0, ry0, rx1, ry1, roi_w, roi_h, bx, by, feather, touch_flags
+
+
+def magic_cache_dir():
+    import os
+    return Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache')) / 'clipcanvas/magic-fill-v1'
+
+
+def _prune_magic_cache(max_files=128, max_bytes=1024 * 1024 * 1024):
+    folder = magic_cache_dir()
+    if not folder.is_dir():
+        return
+    entries = []
+    total = 0
+    for item in folder.iterdir():
+        if item.suffix != '.mkv' or item.name.startswith('.'):
+            continue
+        try:
+            st = item.stat()
+        except OSError:
+            continue
+        entries.append((st.st_mtime_ns, st.st_size, item))
+        total += st.st_size
+    if len(entries) <= max_files and total <= max_bytes:
+        return
+    entries.sort(key=lambda row: row[0])
+    remaining = len(entries)
+    for _, size, item in entries:
+        if remaining <= max_files and total <= max_bytes:
+            break
+        try:
+            item.unlink()
+            total -= size
+            remaining -= 1
+        except OSError:
+            pass
+
+
+import threading as _threading
+_magic_lib_lock = _threading.Lock()
+_magic_lib_loaded = False
+_magic_lib_handle = None
+
+
+def _bind_magic_lib(lib):
+    import ctypes
+    lib.mf_create.argtypes = [
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+    ]
+    lib.mf_create.restype = ctypes.c_void_p
+    lib.mf_process_frame.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    lib.mf_process_frame.restype = ctypes.c_int
+    lib.mf_destroy.argtypes = [ctypes.c_void_p]
+    lib.mf_destroy.restype = None
+    return lib
+
+
+def _load_magic_lib():
+    """Load the native C temporal PatchMatch shared library (compiling on demand if needed)."""
+    global _magic_lib_loaded, _magic_lib_handle
+    with _magic_lib_lock:
+        if _magic_lib_loaded:
+            return _magic_lib_handle
+        import ctypes
+        import os
+        import shutil
+        _magic_lib_loaded = True
+        bundled = Path(__file__).with_name('_magic_fill.so')
+        if bundled.is_file():
+            try:
+                _magic_lib_handle = _bind_magic_lib(ctypes.CDLL(str(bundled)))
+                return _magic_lib_handle
+            except OSError:
+                pass
+        source = Path(__file__).with_name('magic_fill.c')
+        cached = magic_cache_dir() / '_magic_fill.so'
+        if cached.is_file() and (not source.is_file() or cached.stat().st_mtime_ns >= source.stat().st_mtime_ns):
+            try:
+                _magic_lib_handle = _bind_magic_lib(ctypes.CDLL(str(cached)))
+                return _magic_lib_handle
+            except OSError:
+                pass
+        cc = shutil.which('gcc') or shutil.which('cc')
+        if cc and source.is_file():
+            try:
+                folder = magic_cache_dir()
+                folder.mkdir(parents=True, exist_ok=True)
+                fd, tmp_name = tempfile.mkstemp(prefix='.magic-fill-', suffix='.so', dir=folder)
+                os.close(fd)
+                tmp_path = Path(tmp_name)
+                try:
+                    subprocess.run(
+                        [cc, '-O3', '-ffast-math', '-fPIC', '-shared', '-o', str(tmp_path), str(source), '-lm'],
+                        capture_output=True, timeout=60, check=True,
+                    )
+                    os.replace(tmp_path, cached)
+                    _magic_lib_handle = _bind_magic_lib(ctypes.CDLL(str(cached)))
+                    return _magic_lib_handle
+                finally:
+                    if tmp_path.exists():
+                        try:
+                            tmp_path.unlink()
+                        except OSError:
+                            pass
+            except Exception:
+                pass
+        return None
+
+
+def _magic_cache_path(path, x, y, w, h, k0, k1, feather, fps):
+    import hashlib
+    import json
+    source = Path(path).resolve()
+    st = source.stat()
+    payload = [
+        str(source), st.st_size, st.st_mtime_ns,
+        int(x), int(y), int(w), int(h),
+        int(k0), int(k1), int(feather), round(float(fps), 4),
+        'temporal-v1',
+    ]
+    digest = hashlib.sha256(json.dumps(payload).encode('utf-8')).hexdigest()[:24]
+    return magic_cache_dir() / f'{digest}.mkv'
+
+
+def _read_exact(stream, size):
+    buf = bytearray()
+    while len(buf) < size:
+        chunk = stream.read(size - len(buf))
+        if not chunk:
+            break
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def preview_magic_frame(path, region, at=0.0, metadata=None, feather=None):
+    """Run fast 1-frame native Magic Fill on a single decoded ROI (~120 ms)."""
+    import ctypes
+    from . import engine
+
+    validate_region(region)
+    lib = _load_magic_lib()
+    if lib is None:
+        return None
+    meta = metadata if metadata is not None else engine.probe(path)
+    width, height = int(meta['width']), int(meta['height'])
+    x, y, w, h, rx0, ry0, _, _, roi_w, roi_h, bx, by, eff_feather, touch_flags = _magic_roi_params(
+        region, width, height, feather=feather
+    )
+    binary, env = engine._tool('ffmpeg')
+    seek = max(0.0, min(float(at), max(0.0, float(meta.get('duration', 0.0)) - 0.04)))
+    result = subprocess.run([
+        binary, '-nostdin', '-v', 'error', '-ss', f'{seek:.6f}',
+        '-threads', '1', '-i', str(Path(path).resolve()),
+        '-map', f"0:{meta['video_index']}",
+        '-vf', f'crop={roi_w}:{roi_h}:{rx0}:{ry0}:exact=1',
+        '-frames:v', '1', '-threads', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1',
+    ], capture_output=True, env=env, timeout=30, check=True)
+    if len(result.stdout) != roi_w * roi_h * 3:
+        raise ValueError('Could not decode the source frame for Magic Fill preview.')
+
+    ctx = lib.mf_create(roi_w, roi_h, bx, by, w, h, eff_feather, touch_flags)
+    if not ctx:
+        raise RuntimeError('Could not initialize native Magic Fill.')
+    try:
+        out = (ctypes.c_ubyte * (w * h * 4))()
+        rc = lib.mf_process_frame(ctx, ctypes.c_char_p(result.stdout), out)
+        if rc != 0:
+            raise RuntimeError('Native Magic Fill preview failed.')
+        return x, y, w, h, bytes(out)
+    finally:
+        lib.mf_destroy(ctx)
+
+
+def preview_magic_overlay_filter(path, region, at, metadata, scratch, prefix='wmprev_', feather=None):
+    """Build a 1-frame FFmpeg overlay filter for instant Magic Fill dialog preview."""
+    from .color_grading import filter_path
+    preview = preview_magic_frame(path, region, at=at, metadata=metadata, feather=feather)
+    if preview is None:
+        magic = solve_magic_region(path, region, at=at, metadata=metadata, feather=feather)
+        return magic_region_filters(magic, metadata, scratch, prefix=prefix)
+    x, y, w, h, rgba = preview
+    pam = Path(scratch) / f'{prefix}patch.pam'
+    header = f'P7\nWIDTH {w}\nHEIGHT {h}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n'.encode('ascii')
+    pam.write_bytes(header + rgba)
+    p = prefix
+    return [(
+        f"split=2[{p}b][{p}d];[{p}d]nullsink;"
+        f"movie={filter_path(pam)}[{p}pt];"
+        f"[{p}b][{p}pt]overlay={x}:{y}:eof_action=repeat:shortest=0"
+    )]
+
+
+def bake_magic_region(path, region, bake_start=0.0, bake_end=None, metadata=None,
+                      feather=None, progress=None, cancel=None):
+    """Bake per-frame temporal PatchMatch RGBA patches into a tiny lossless FFV1 cache."""
+    import ctypes
+    import math
+    import os
+    from . import engine
+
+    validate_region(region)
+    meta = metadata if metadata is not None else engine.probe(path)
+    lib = _load_magic_lib()
+    if lib is None:
+        return solve_magic_region(path, region, at=bake_start, metadata=meta, feather=feather)
+
+    width, height = int(meta['width']), int(meta['height'])
+    fps = float(meta.get('fps') or 30.0)
+    if not isfinite(fps) or fps <= 0:
+        fps = 30.0
+    duration = float(meta.get('duration') or 0.0)
+    start_s = max(0.0, float(bake_start))
+    end_s = float(duration if bake_end is None else bake_end)
+    if duration > 0:
+        start_s = min(start_s, max(0.0, duration - 1.0 / fps))
+        end_s = min(duration, max(start_s + 1.0 / fps, end_s))
+    else:
+        end_s = max(start_s + 1.0 / fps, end_s)
+
+    k0 = max(0, math.floor(start_s * fps))
+    k1 = max(k0 + 1, math.ceil(end_s * fps))
+    expected_frames = max(1, k1 - k0)
+    actual_start = k0 / fps
+    actual_end = min(duration, k1 / fps) if duration > 0 else k1 / fps
+
+    x, y, w, h, rx0, ry0, _, _, roi_w, roi_h, bx, by, eff_feather, touch_flags = _magic_roi_params(
+        region, width, height, feather=feather
+    )
+    target = _magic_cache_path(path, x, y, w, h, k0, k1, eff_feather, fps)
+    magic = {
+        'mode': 'temporal',
+        'region': [float(v) for v in region],
+        'size': [width, height],
+        'bake_start': float(actual_start),
+        'bake_end': float(actual_end),
+        'fps': float(fps),
+        'feather': int(eff_feather),
+    }
+    validate_magic_region(magic)
+
+    if target.is_file() and target.stat().st_size > 0:
+        if progress is not None:
+            progress(expected_frames, expected_frames)
+        return magic
+
+    folder = magic_cache_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix='.magic-patch-', suffix='.mkv', dir=folder)
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+
+    binary, env = engine._tool('ffmpeg')
+    seek_bake = 0.0 if k0 == 0 else max(0.0, (k0 - 0.1) / fps)
+    bake_dur = (k1 - k0 + 0.5) / fps
+    dec_cmd = [
+        binary, '-nostdin', '-v', 'error',
+        '-ss', f'{seek_bake:.6f}', '-t', f'{bake_dur:.6f}',
+        '-threads', '1', '-i', str(Path(path).resolve()),
+        '-map', f"0:{meta['video_index']}",
+        '-fps_mode', 'passthrough',
+        '-vf', f'crop={roi_w}:{roi_h}:{rx0}:{ry0}:exact=1',
+        '-frames:v', str(expected_frames),
+        '-threads', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1',
+    ]
+    enc_cmd = [
+        binary, '-nostdin', '-v', 'error', '-y',
+        '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', f'{w}x{h}', '-r', f'{fps:.8g}',
+        '-i', 'pipe:0',
+        '-c:v', 'ffv1', '-level', '3', '-g', '1', '-pix_fmt', 'yuva444p',
+        '-threads', '1', str(tmp_path),
+    ]
+
+    ctx = lib.mf_create(roi_w, roi_h, bx, by, w, h, eff_feather, touch_flags)
+    if not ctx:
+        try:
+            tmp_path.unlink()
+        except OSError:
+            pass
+        raise RuntimeError('Could not initialize native Magic Fill.')
+
+    dec = enc = None
+    done = 0
+    frame_bytes = roi_w * roi_h * 3
+    out_buf = (ctypes.c_ubyte * (w * h * 4))()
+    try:
+        if cancel is not None and cancel.is_set():
+            raise engine.RenderCancelled('Magic Fill baking cancelled.')
+        dec = subprocess.Popen(dec_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+        enc = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+        if progress is not None:
+            progress(0, expected_frames)
+        while done < expected_frames:
+            if cancel is not None and cancel.is_set():
+                raise engine.RenderCancelled('Magic Fill baking cancelled.')
+            raw = _read_exact(dec.stdout, frame_bytes)
+            if len(raw) < frame_bytes:
+                break
+            if cancel is not None and cancel.is_set():
+                raise engine.RenderCancelled('Magic Fill baking cancelled.')
+            rc = lib.mf_process_frame(ctx, ctypes.c_char_p(raw), out_buf)
+            if rc != 0:
+                raise RuntimeError('Native Magic Fill failed on a video frame.')
+            enc.stdin.write(memoryview(out_buf))
+            done += 1
+            if progress is not None:
+                progress(done, expected_frames)
+        enc.stdin.close()
+        enc.stdin = None
+        _, enc_err = enc.communicate(timeout=30)
+        _, dec_err = dec.communicate(timeout=30)
+        if cancel is not None and cancel.is_set():
+            raise engine.RenderCancelled('Magic Fill baking cancelled.')
+        if done == 0:
+            raise ValueError('Could not decode frames for temporal Magic Fill.')
+        if enc.returncode != 0 or not tmp_path.is_file() or tmp_path.stat().st_size == 0:
+            detail = (enc_err or b'').decode('utf-8', 'replace')[-400:]
+            raise RuntimeError(f'Could not encode Magic Fill patch cache: {detail}')
+        os.replace(tmp_path, target)
+        _prune_magic_cache()
+        return magic
+    finally:
+        lib.mf_destroy(ctx)
+        for proc in (dec, enc):
+            if proc is None:
+                continue
+            for pipe in (proc.stdin, proc.stdout, proc.stderr):
+                try:
+                    if pipe and not pipe.closed:
+                        pipe.close()
+                except OSError:
+                    pass
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
+def _solve_coherent_offsets(rgb_bytes, roi_w, roi_h, bx, by, bw, bh):
+    """Compute a spatially coherent coarse offset grid via PatchMatch.
+
+    Operates in pure Python stdlib on a compact coarse grid (~24-28 cells on
+    the longer watermark edge) so solving takes ~0.5-1.5 s while preserving
+    crisp 1:1 native video grain when expanded into FFmpeg's C `remap` filter.
+    """
+    import math
+    import random
+
+    scale = max(2, math.ceil(max(bw, bh) / 28))
+    gw = max(8, roi_w // scale)
+    gh = max(8, roi_h // scale)
+    while (gw < 12 or gh < 12) and scale > 1:
+        scale -= 1
+        gw = max(1, roi_w // scale)
+        gh = max(1, roi_h // scale)
+
+    g_r = [0.0] * (gw * gh)
+    g_g = [0.0] * (gw * gh)
+    g_b = [0.0] * (gw * gh)
+    g_mask = bytearray(gw * gh)
+
+    mbx0 = max(0, bx // scale)
+    mby0 = max(0, by // scale)
+    mbx1 = min(gw, max(mbx0 + 1, math.ceil((bx + bw) / scale)))
+    mby1 = min(gh, max(mby0 + 1, math.ceil((by + bh) / scale)))
+
+    for cy in range(gh):
+        sy0 = cy * scale
+        sy1 = min(roi_h, sy0 + scale)
+        row_out = cy * gw
+        for cx in range(gw):
+            sx0 = cx * scale
+            sx1 = min(roi_w, sx0 + scale)
+            sr = sg = sb = cnt = 0
+            for sy in range(sy0, sy1):
+                base = sy * roi_w * 3
+                for sx in range(sx0, sx1):
+                    i = base + sx * 3
+                    sr += rgb_bytes[i]
+                    sg += rgb_bytes[i + 1]
+                    sb += rgb_bytes[i + 2]
+                    cnt += 1
+            k = row_out + cx
+            inv = 1.0 / max(1, cnt)
+            g_r[k] = sr * inv
+            g_g[k] = sg * inv
+            g_b[k] = sb * inv
+            if mbx0 <= cx < mbx1 and mby0 <= cy < mby1:
+                g_mask[k] = 1
+
+    # Smooth Laplace initialization inside the coarse hole.
+    for _ in range(70):
+        for cy in range(mby0, mby1):
+            row = cy * gw
+            for cx in range(mbx0, mbx1):
+                k = row + cx
+                if not g_mask[k]:
+                    continue
+                sr = sg = sb = 0.0
+                n = 0
+                if cx > 0:
+                    sr += g_r[k - 1]; sg += g_g[k - 1]; sb += g_b[k - 1]; n += 1
+                if cx + 1 < gw:
+                    sr += g_r[k + 1]; sg += g_g[k + 1]; sb += g_b[k + 1]; n += 1
+                if cy > 0:
+                    sr += g_r[k - gw]; sg += g_g[k - gw]; sb += g_b[k - gw]; n += 1
+                if cy + 1 < gh:
+                    sr += g_r[k + gw]; sg += g_g[k + gw]; sb += g_b[k + gw]; n += 1
+                if n:
+                    inv = 1.0 / n
+                    g_r[k] = sr * inv
+                    g_g[k] = sg * inv
+                    g_b[k] = sb * inv
+
+    half = min(4, max(1, (min(gw, gh) - 1) // 4))
+    valid_src = bytearray(gw * gh)
+    valid_list = []
+
+    def collect_valid(margin):
+        valid_src[:] = bytes(gw * gh)
+        valid_list.clear()
+        for cy in range(half, gh - half):
+            for cx in range(half, gw - half):
+                if (cx + half + margin > mbx0 and cx - half - margin < mbx1 and
+                        cy + half + margin > mby0 and cy - half - margin < mby1):
+                    continue
+                valid_src[cy * gw + cx] = 1
+                valid_list.append((cx, cy))
+
+    collect_valid(1)
+    if not valid_list:
+        collect_valid(0)
+    if not valid_list:
+        # Fallback for an almost full-frame selection: allow any unmasked center.
+        half = 1
+        for cy in range(1, gh - 1):
+            for cx in range(1, gw - 1):
+                if not g_mask[cy * gw + cx]:
+                    valid_src[cy * gw + cx] = 1
+                    valid_list.append((cx, cy))
+
+    hw, hh = mbx1 - mbx0, mby1 - mby0
+    if not valid_list:
+        return scale, mbx0, mby0, hw, hh, [0] * (hw * hh), [0] * (hw * hh)
+
+    p_offsets = []
+    sigma = max(1.0, half * 0.7)
+    for dy in range(-half, half + 1):
+        for dx in range(-half, half + 1):
+            w = math.exp(-(dx * dx + dy * dy) / (2.0 * sigma * sigma))
+            p_offsets.append((dx, dy, w))
+
+    t_x0 = max(half, mbx0 - half)
+    t_y0 = max(half, mby0 - half)
+    t_x1 = min(gw - 1 - half, mbx1 - 1 + half)
+    t_y1 = min(gh - 1 - half, mby1 - 1 + half)
+
+    rng = random.Random(0xC11DCA5E ^ (gw * 73856093) ^ (gh * 19349663))
+    nnx = [0] * (gw * gh)
+    nny = [0] * (gw * gh)
+    nnd = [1e18] * (gw * gh)
+    n_valid = len(valid_list)
+
+    for cy in range(t_y0, t_y1 + 1):
+        row = cy * gw
+        for cx in range(t_x0, t_x1 + 1):
+            sx, sy = valid_list[rng.randrange(n_valid)]
+            nnx[row + cx] = sx
+            nny[row + cx] = sy
+
+    def patch_dist(tx, ty, sx, sy):
+        total = 0.0
+        for dx, dy, pw in p_offsets:
+            tk = (ty + dy) * gw + (tx + dx)
+            sk = (sy + dy) * gw + (sx + dx)
+            dr = g_r[tk] - g_r[sk]
+            dg = g_g[tk] - g_g[sk]
+            db = g_b[tk] - g_b[sk]
+            mw = 1.0 if g_mask[tk] else 3.5
+            total += (dr * dr + dg * dg + db * db) * pw * mw
+        return total + math.hypot(sx - tx, sy - ty) * 6.0
+
+    for _ in range(4):
+        for cy in range(t_y0, t_y1 + 1):
+            row = cy * gw
+            for cx in range(t_x0, t_x1 + 1):
+                k = row + cx
+                nnd[k] = patch_dist(cx, cy, nnx[k], nny[k])
+
+        for pm in range(4):
+            rev = bool(pm & 1)
+            ys = range(t_y1, t_y0 - 1, -1) if rev else range(t_y0, t_y1 + 1)
+            xs = range(t_x1, t_x0 - 1, -1) if rev else range(t_x0, t_x1 + 1)
+            step = -1 if rev else 1
+            for cy in ys:
+                row = cy * gw
+                for cx in xs:
+                    k = row + cx
+                    bx_, by_, bd = nnx[k], nny[k], nnd[k]
+                    nx = cx - step
+                    if t_x0 <= nx <= t_x1:
+                        nk = row + nx
+                        sx, sy = nnx[nk] + step, nny[nk]
+                        if half <= sx < gw - half and half <= sy < gh - half and valid_src[sy * gw + sx]:
+                            d = patch_dist(cx, cy, sx, sy)
+                            if d < bd:
+                                bd, bx_, by_ = d, sx, sy
+                    ny = cy - step
+                    if t_y0 <= ny <= t_y1:
+                        nk = ny * gw + cx
+                        sx, sy = nnx[nk], nny[nk] + step
+                        if half <= sx < gw - half and half <= sy < gh - half and valid_src[sy * gw + sx]:
+                            d = patch_dist(cx, cy, sx, sy)
+                            if d < bd:
+                                bd, bx_, by_ = d, sx, sy
+                    radius = max(gw, gh) * 0.45
+                    while radius >= 1.0:
+                        sx = round(bx_ + (rng.random() * 2.0 - 1.0) * radius)
+                        sy = round(by_ + (rng.random() * 2.0 - 1.0) * radius)
+                        if half <= sx < gw - half and half <= sy < gh - half and valid_src[sy * gw + sx]:
+                            d = patch_dist(cx, cy, sx, sy)
+                            if d < bd:
+                                bd, bx_, by_ = d, sx, sy
+                        radius *= 0.5
+                    nnx[k], nny[k], nnd[k] = bx_, by_, bd
+
+        acc_r = [0.0] * (gw * gh)
+        acc_g = [0.0] * (gw * gh)
+        acc_b = [0.0] * (gw * gh)
+        acc_w = [0.0] * (gw * gh)
+        for cy in range(t_y0, t_y1 + 1):
+            row = cy * gw
+            for cx in range(t_x0, t_x1 + 1):
+                k = row + cx
+                sx, sy = nnx[k], nny[k]
+                sim = 1.0 / (1.0 + nnd[k] * 0.0008)
+                for dx, dy, pw in p_offsets:
+                    tk = (cy + dy) * gw + (cx + dx)
+                    if not g_mask[tk]:
+                        continue
+                    sk = (sy + dy) * gw + (sx + dx)
+                    w = sim * pw
+                    acc_r[tk] += g_r[sk] * w
+                    acc_g[tk] += g_g[sk] * w
+                    acc_b[tk] += g_b[sk] * w
+                    acc_w[tk] += w
+        for cy in range(mby0, mby1):
+            row = cy * gw
+            for cx in range(mbx0, mbx1):
+                k = row + cx
+                if g_mask[k] and acc_w[k] > 0:
+                    inv = 1.0 / acc_w[k]
+                    g_r[k] = acc_r[k] * inv
+                    g_g[k] = acc_g[k] * inv
+                    g_b[k] = acc_b[k] * inv
+
+    odx = [0] * (hw * hh)
+    ody = [0] * (hw * hh)
+    for ly in range(hh):
+        cy = max(t_y0, min(t_y1, mby0 + ly))
+        for lx in range(hw):
+            cx = max(t_x0, min(t_x1, mbx0 + lx))
+            k = cy * gw + cx
+            odx[ly * hw + lx] = nnx[k] - cx
+            ody[ly * hw + lx] = nny[k] - cy
+
+    # Smooth isolated offset speckles so adjacent pixels copy contiguous grain.
+    for _ in range(3):
+        ndx = list(odx)
+        ndy = list(ody)
+        for ly in range(hh):
+            for lx in range(hw):
+                counts = {}
+                for dy in (-1, 0, 1):
+                    ny = ly + dy
+                    if not (0 <= ny < hh):
+                        continue
+                    for dx in (-1, 0, 1):
+                        nx = lx + dx
+                        if not (0 <= nx < hw):
+                            continue
+                        pair = (odx[ny * hw + nx], ody[ny * hw + nx])
+                        counts[pair] = counts.get(pair, 0) + (2 if dx == 0 and dy == 0 else 1)
+                best_pair = max(counts.items(), key=lambda kv: kv[1])[0]
+                cx = mbx0 + lx + best_pair[0]
+                cy = mby0 + ly + best_pair[1]
+                if 0 <= cx < gw and 0 <= cy < gh and not (mbx0 <= cx < mbx1 and mby0 <= cy < mby1):
+                    ndx[ly * hw + lx], ndy[ly * hw + lx] = best_pair
+        odx, ody = ndx, ndy
+
+    return scale, mbx0, mby0, hw, hh, odx, ody
+
+
+def solve_magic_region(path, region, at=0.0, metadata=None, feather=None):
+    """Build a reusable Magic Fill coordinate map from one decoded source frame."""
+    import base64
+    import struct
+    import zlib
+    from . import engine
+
+    validate_region(region)
+    meta = metadata if metadata is not None else engine.probe(path)
+    width, height = int(meta['width']), int(meta['height'])
+    x, y, w, h = _region_pixel_box(region, width, height)
+
+    pad = max(84, round(max(w, h) * 1.25))
+    rx0, ry0 = max(0, x - pad), max(0, y - pad)
+    rx1, ry1 = min(width, x + w + pad), min(height, y + h + pad)
+    roi_w, roi_h = rx1 - rx0, ry1 - ry0
+
+    binary, env = engine._tool('ffmpeg')
+    seek = max(0.0, min(float(at), max(0.0, float(meta.get('duration', 0.0)) - 0.04)))
+    result = subprocess.run([
+        binary, '-nostdin', '-v', 'error', '-ss', f'{seek:.6f}',
+        '-threads', '1', '-i', str(Path(path).resolve()),
+        '-map', f"0:{meta['video_index']}",
+        '-vf', f'crop={roi_w}:{roi_h}:{rx0}:{ry0}:exact=1',
+        '-frames:v', '1', '-threads', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1',
+    ], capture_output=True, env=env, timeout=30, check=True)
+
+    if len(result.stdout) != roi_w * roi_h * 3:
+        raise ValueError('Could not decode the source frame for Magic Fill.')
+
+    bx, by = x - rx0, y - ry0
+    scale, mbx0, mby0, hw, hh, odx, ody = _solve_coherent_offsets(
+        result.stdout, roi_w, roi_h, bx, by, w, h
+    )
+    packed = bytearray()
+    for dx, dy in zip(odx, ody):
+        packed.extend(struct.pack('<hh', dx, dy))
+    encoded = base64.b64encode(zlib.compress(bytes(packed), level=6)).decode('ascii')
+
+    if feather is None:
+        feather = max(4, min(14, min(w, h) // 7))
+    magic = {
+        'region': [float(v) for v in region],
+        'size': [width, height],
+        'roi': [rx0, ry0, rx1, ry1],
+        'grid': [mbx0, mby0, hw, hh, scale],
+        'offsets': encoded,
+        'feather': int(max(0, min(64, feather))),
+    }
+    validate_magic_region(magic)
+    return magic
+
+
+def validate_magic_region(magic):
+    """Validate a saved Magic Fill watermark repair descriptor (temporal or legacy remap)."""
+    import base64
+    import zlib
+
+    if not isinstance(magic, dict):
+        raise ValueError('Invalid Magic Fill watermark settings.')
+    if magic.get('mode') == 'temporal':
+        expected_keys = {'mode', 'region', 'size', 'bake_start', 'bake_end', 'fps', 'feather'}
+        if set(magic) != expected_keys:
+            raise ValueError('Invalid temporal Magic Fill watermark settings.')
+        validate_region(magic['region'])
+        size = magic['size']
+        if (not isinstance(size, list) or len(size) != 2 or
+                any(type(v) is not int or v < 8 or v > 16384 for v in size)):
+            raise ValueError('Invalid Magic Fill source dimensions.')
+        bake_start, bake_end, fps = magic['bake_start'], magic['bake_end'], magic['fps']
+        for value, label in ((bake_start, 'start'), (bake_end, 'end'), (fps, 'fps')):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value):
+                raise ValueError(f'Invalid temporal Magic Fill {label}.')
+        if bake_start < 0 or bake_end <= bake_start or not (0 < fps <= 240):
+            raise ValueError('Invalid temporal Magic Fill time range.')
+        feather = magic['feather']
+        if type(feather) is not int or not (0 <= feather <= 64):
+            raise ValueError('Invalid Magic Fill feather width.')
+        return
+
+    expected_keys = {'region', 'size', 'roi', 'grid', 'offsets', 'feather'}
+    if set(magic) != expected_keys:
+        raise ValueError('Invalid Magic Fill watermark settings.')
+    validate_region(magic['region'])
+    size = magic['size']
+    if (not isinstance(size, list) or len(size) != 2 or
+            any(type(v) is not int or v < 8 or v > 16384 for v in size)):
+        raise ValueError('Invalid Magic Fill source dimensions.')
+    width, height = size
+    roi = magic['roi']
+    if (not isinstance(roi, list) or len(roi) != 4 or
+            any(type(v) is not int for v in roi) or
+            not (0 <= roi[0] < roi[2] <= width and 0 <= roi[1] < roi[3] <= height)):
+        raise ValueError('Invalid Magic Fill search region.')
+    grid = magic['grid']
+    if (not isinstance(grid, list) or len(grid) != 5 or
+            any(type(v) is not int for v in grid) or
+            grid[0] < 0 or grid[1] < 0 or grid[2] <= 0 or grid[3] <= 0 or
+            grid[4] <= 0 or grid[2] * grid[3] > 16384):
+        raise ValueError('Invalid Magic Fill offset grid.')
+    feather = magic['feather']
+    if type(feather) is not int or not (0 <= feather <= 64):
+        raise ValueError('Invalid Magic Fill feather width.')
+    offsets = magic['offsets']
+    if not isinstance(offsets, str) or len(offsets) > 131072:
+        raise ValueError('Invalid Magic Fill offset data.')
+    try:
+        raw = zlib.decompress(base64.b64decode(offsets.encode('ascii'), validate=True))
+    except Exception as error:
+        raise ValueError('Corrupted Magic Fill offset data.') from error
+    if len(raw) != grid[2] * grid[3] * 4:
+        raise ValueError('Magic Fill offset data length does not match its grid.')
+
+
+def _write_magic_maps(scratch, magic, x, y, w, h, width, height):
+    import base64
+    import hashlib
+    import struct
+    import zlib
+
+    rx0, ry0, rx1, ry1 = magic['roi']
+    roi_w, roi_h = rx1 - rx0, ry1 - ry0
+    bx, by = x - rx0, y - ry0
+    mbx0, mby0, hw, hh, scale = magic['grid']
+    feather = magic['feather']
+
+    digest = hashlib.sha256(
+        f"{x},{y},{w},{h},{rx0},{ry0},{rx1},{ry1},{mbx0},{mby0},{hw},{hh},{scale},{feather}:{magic['offsets']}".encode('ascii')
+    ).hexdigest()[:16]
+    folder = Path(scratch)
+    x_path = folder / f'magic-{digest}-x.pgm'
+    y_path = folder / f'magic-{digest}-y.pgm'
+    a_path = folder / f'magic-{digest}-a.pgm'
+    if x_path.exists() and y_path.exists() and a_path.exists():
+        return x_path, y_path, a_path
+
+    raw = zlib.decompress(base64.b64decode(magic['offsets'].encode('ascii')))
+    odx = [0] * (hw * hh)
+    ody = [0] * (hw * hh)
+    for i in range(hw * hh):
+        odx[i], ody[i] = struct.unpack_from('<hh', raw, i * 4)
+
+    xm = bytearray(w * h * 2)
+    ym = bytearray(w * h * 2)
+    am = bytearray(w * h)
+    touch_l = x == 0
+    touch_t = y == 0
+    touch_r = x + w >= width
+    touch_b = y + h >= height
+    eff_feather = min(feather, min(w, h) // 2)
+
+    pack_into = struct.pack_into
+    for v in range(h):
+        ly = max(0, min(hh - 1, (by + v) // scale - mby0))
+        row_off = ly * hw
+        dv_top = 9999 if touch_t else v
+        dv_bot = 9999 if touch_b else (h - 1 - v)
+        dv = dv_top if dv_top < dv_bot else dv_bot
+        row_idx = v * w
+        for u in range(w):
+            lx = max(0, min(hw - 1, (bx + u) // scale - mbx0))
+            k = row_off + lx
+            sx = max(0, min(roi_w - 1, bx + u + odx[k] * scale))
+            sy = max(0, min(roi_h - 1, by + v + ody[k] * scale))
+            px_i = row_idx + u
+            pack_into('>H', xm, px_i * 2, sx)
+            pack_into('>H', ym, px_i * 2, sy)
+            if eff_feather <= 0:
+                am[px_i] = 255
+            else:
+                du_l = 9999 if touch_l else u
+                du_r = 9999 if touch_r else (w - 1 - u)
+                ed = min(du_l, du_r, dv)
+                if ed >= eff_feather:
+                    am[px_i] = 255
+                else:
+                    t = (ed + 1.0) / (eff_feather + 1.0)
+                    am[px_i] = round(255.0 * t * t * (3.0 - 2.0 * t))
+
+    x_path.write_bytes(f'P5\n{w} {h}\n65535\n'.encode('ascii') + xm)
+    y_path.write_bytes(f'P5\n{w} {h}\n65535\n'.encode('ascii') + ym)
+    a_path.write_bytes(f'P5\n{w} {h}\n255\n'.encode('ascii') + am)
+    return x_path, y_path, a_path
+
+
+def _ensure_temporal_patch(magic, metadata, source_path, source_start, source_end):
+    """Return (cache_mkv_path, k0, fps) covering [source_start, source_end]."""
+    import math
+
+    width, height = int(metadata['width']), int(metadata['height'])
+    fps = float(magic['fps'])
+    x, y, w, h = _region_pixel_box(magic['region'], width, height)
+    feather = int(magic['feather'])
+
+    bake_start = float(magic['bake_start'])
+    bake_end = float(magic['bake_end'])
+    req_start = max(0.0, float(source_start))
+    req_end = bake_end if source_end is None else max(req_start + 1.0 / fps, float(source_end))
+
+    k0 = max(0, math.floor(bake_start * fps))
+    k1 = max(k0 + 1, math.ceil(bake_end * fps))
+
+    # If the clip was trimmed outward beyond the original bake range, expand and
+    # cache the covering range automatically; inward trims/splits reuse cache 0ms.
+    if req_start < (k0 / fps) - 0.02 or req_end > (k1 / fps) + 0.05:
+        duration = float(metadata.get('duration') or 0.0)
+        exp_start = min(bake_start, req_start)
+        exp_end = max(bake_end, req_end)
+        if duration > 0:
+            exp_end = min(duration, exp_end)
+        k0 = max(0, math.floor(exp_start * fps))
+        k1 = max(k0 + 1, math.ceil(exp_end * fps))
+        bake_start = k0 / fps
+        bake_end = k1 / fps
+
+    target = _magic_cache_path(source_path, x, y, w, h, k0, k1, feather, fps)
+    if target.is_file() and target.stat().st_size > 0:
+        return target, k0, fps
+
+    rebuilt = bake_magic_region(
+        source_path, magic['region'],
+        bake_start=bake_start, bake_end=bake_end,
+        metadata=metadata, feather=feather,
+    )
+    if rebuilt.get('mode') != 'temporal':
+        return None, 0, fps
+    k0_r = max(0, math.floor(float(rebuilt['bake_start']) * float(rebuilt['fps'])))
+    k1_r = max(k0_r + 1, math.ceil(float(rebuilt['bake_end']) * float(rebuilt['fps'])))
+    target = _magic_cache_path(source_path, x, y, w, h, k0_r, k1_r, feather, float(rebuilt['fps']))
+    if target.is_file() and target.stat().st_size > 0:
+        return target, k0_r, float(rebuilt['fps'])
+    return None, 0, fps
+
+
+def magic_region_filters(magic, metadata, scratch, prefix='wm_',
+                         source_path=None, source_start=0.0, source_end=None):
+    """Apply a Magic Fill repair (temporal cached overlay or legacy remap) before framing."""
+    import math
+
+    validate_magic_region(magic)
+    width, height = int(metadata['width']), int(metadata['height'])
+    if [width, height] != magic['size']:
+        return region_filters(magic['region'], metadata)
+
+    from .color_grading import filter_path
+    x, y, w, h = _region_pixel_box(magic['region'], width, height)
+    p = prefix
+
+    if magic.get('mode') == 'temporal':
+        if not source_path:
+            return region_filters(magic['region'], metadata)
+        cache_mkv, k0, fps = _ensure_temporal_patch(magic, metadata, source_path, source_start, source_end)
+        if cache_mkv is None:
+            return region_filters(magic['region'], metadata)
+        k_start = math.ceil(max(0.0, float(source_start)) * fps - 1e-4)
+        idx = max(0, k_start - k0)
+        if idx > 0:
+            trim_t = (idx - 0.5) / fps
+            sp = max(0.0, trim_t - 0.1)
+            trim_part = f',trim=start={trim_t:.6f}'
+        else:
+            sp = 0.0
+            trim_part = ''
+        return [(
+            f"split=2[{p}b][{p}d];[{p}d]nullsink;"
+            f"movie={filter_path(cache_mkv)}:seek_point={sp:.6f}{trim_part},"
+            f"settb=AVTB,setpts=N/({fps:.8g}*TB),"
+            f"tpad=stop_mode=clone:stop_duration=1[{p}pt];"
+            f"[{p}b][{p}pt]overlay={x}:{y}:eof_action=repeat:shortest=1"
+        )]
+
+    if scratch is None:
+        return region_filters(magic['region'], metadata)
+    rx0, ry0, rx1, ry1 = magic['roi']
+    roi_w, roi_h = rx1 - rx0, ry1 - ry0
+    x_path, y_path, a_path = _write_magic_maps(scratch, magic, x, y, w, h, width, height)
+    # Keep the main frame untouched outside the marked rectangle; only the small
+    # cropped ROI enters yuv444p for exact per-pixel remap + feathered overlay.
+    return [(
+        f"split=2[{p}b][{p}r];"
+        f"[{p}r]crop={roi_w}:{roi_h}:{rx0}:{ry0}:exact=1,format=yuv444p[{p}roi];"
+        f"movie={filter_path(x_path)},format=gray16le[{p}xm];"
+        f"movie={filter_path(y_path)},format=gray16le[{p}ym];"
+        f"movie={filter_path(a_path)},format=gray[{p}am];"
+        f"[{p}roi][{p}xm][{p}ym]remap[{p}remapped];"
+        f"[{p}remapped][{p}am]alphamerge[{p}patch];"
+        f"[{p}b][{p}patch]overlay={x}:{y}:eof_action=repeat:shortest=0"
+    )]
+
+
 def active(clip):
-    return bool(clip.get('sparkle_patch') or clip.get('watermark_region'))
+    return bool(clip.get('sparkle_patch') or clip.get('watermark_region') or clip.get('watermark_magic'))
