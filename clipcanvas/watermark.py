@@ -1073,7 +1073,7 @@ def preview_magic_overlay_filter(path, region, at, metadata, scratch, prefix='wm
     pam.write_bytes(header + rgba)
     p = prefix
     return [(
-        f"split=2[{p}b][{p}d];[{p}d]nullsink;"
+        f"null[{p}b];"
         f"movie={filter_path(pam)}[{p}pt];"
         f"[{p}b][{p}pt]overlay={x}:{y}:eof_action=repeat:shortest=0"
     )]
@@ -1751,7 +1751,7 @@ def magic_region_filters(magic, metadata, scratch, prefix='wm_',
             sp = 0.0
             trim_part = ''
         return [(
-            f"split=2[{p}b][{p}d];[{p}d]nullsink;"
+            f"null[{p}b];"
             f"movie={filter_path(cache_mkv)}:seek_point={sp:.6f}{trim_part},"
             f"settb=AVTB,setpts=N/({fps:.8g}*TB),"
             f"tpad=stop_mode=clone:stop_duration=1[{p}pt];"

@@ -499,6 +499,72 @@ class WatermarkTests(unittest.TestCase):
                 self.assertGreater(sum(rebuilt_g) / len(rebuilt_g), 85)
                 self.assertTrue(cached_mkv.is_file())
 
+    def test_temporal_magic_fill_preserves_multiclip_audio(self):
+        """A later clip with temporal Magic Fill must not starve earlier clips' audio during export."""
+        import array
+        import math
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            cache_dir = root / 'magic-cache'
+            binary, env = engine._tool('ffmpeg')
+            first = root / 'first.mp4'
+            second = root / 'second.mp4'
+            subprocess.run([
+                binary, '-v', 'error', '-y',
+                '-f', 'lavfi', '-i', 'color=blue:s=320x180:r=24:d=5',
+                '-f', 'lavfi', '-i', 'sine=f=440:r=48000:d=5',
+                '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-preset', 'ultrafast',
+                '-c:a', 'aac', str(first),
+            ], env=env, check=True)
+            subprocess.run([
+                binary, '-v', 'error', '-y',
+                '-f', 'lavfi', '-i', 'color=red:s=320x180:r=24:d=2',
+                '-f', 'lavfi', '-i', 'sine=f=880:r=48000:d=2',
+                '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-preset', 'ultrafast',
+                '-c:a', 'aac', str(second),
+            ], env=env, check=True)
+
+            region = [0.60, 0.60, 0.80, 0.80]
+            with mock.patch.object(watermark, 'magic_cache_dir', return_value=cache_dir):
+                magic = watermark.bake_magic_region(second, region, bake_start=0.0, bake_end=2.0)
+                self.assertEqual(magic['mode'], 'temporal')
+
+                clip0 = model.new_clip(first)
+                clip0['transition'] = 'fade'
+                clip0['transition_duration'] = 0.5
+                clip1 = model.new_clip(second)
+                clip1['watermark_magic'] = magic
+
+                project = model.new_project(320, 180)
+                project['fps'] = 24.0
+                project['clips'] = [clip0, clip1]
+
+                _, graph, _ = engine._graph(project, scratch=root)
+                self.assertNotIn('nullsink', graph)
+
+                preview_flt = watermark.preview_magic_overlay_filter(
+                    second, region, at=0.0, metadata=engine.probe(second), scratch=root,
+                )
+                self.assertNotIn('nullsink', ','.join(preview_flt))
+
+                target = root / 'multiclip-magic-export.mp4'
+                engine.render(project, target)
+
+                raw = subprocess.check_output([
+                    binary, '-v', 'error', '-i', str(target),
+                    '-f', 's16le', '-ac', '1', '-ar', '8000', '-',
+                ], env=env)
+                samples = array.array('h')
+                samples.frombytes(raw)
+                # Total timeline is 5 + 2 - 0.5 = 6.5 s; every full second must carry tone audio.
+                for sec in range(6):
+                    chunk = samples[sec * 8000:(sec + 1) * 8000]
+                    rms = math.sqrt(sum(v * v for v in chunk) / len(chunk)) / 32768.0
+                    db = 20.0 * math.log10(rms) if rms > 1e-9 else -99.9
+                    self.assertGreater(db, -35.0, f'Audio dropped to silence at {sec}s ({db:.1f} dB)')
+
     def test_invalid_magic_regions(self):
         for bad in (
             'bad',
