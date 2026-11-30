@@ -379,6 +379,8 @@ def validate_project(project, check_files=True, require_clips=False):
             if end - begin < 0.04:
                 raise ValueError(f"{label} must be at least 0.04 seconds long.")
             _number(item.get("volume", 1), f"{label} volume", 0, 2)
+            if not isinstance(item.get('remove_noise', False), bool):
+                raise ValueError('Remove noise must be on or off.')
             if 'audio_effects' in item:audio_effects.validate(item['audio_effects'])
             speed = _number(item.get("speed", 1), f"{label} playback speed", 0.25, 4)
             for key in AUDIO_FADES:
@@ -649,6 +651,8 @@ def detach_audio(project, clip_index):
     track = new_audio(clip["path"], metadata)
     for key in ("duration", "in", "out", "volume", "speed", "fade_in", "fade_out"):
         track[key] = clip.get(key, track[key])
+    if clip.get('remove_noise'):
+        track['remove_noise'] = True
     if 'audio_effects' in clip:track['audio_effects']=copy.deepcopy(clip['audio_effects'])
     track.update({"start": rows[clip_index]["start"], "source_clip_id": source_clip_id,
                   "transition_fade_in": rows[clip_index - 1]["overlap"] if clip_index else 0.0,

@@ -1,5 +1,24 @@
 """Validated, non-destructive voice settings and shared FFmpeg filters."""
 import math
+from pathlib import Path
+
+
+def noise_filters(item):
+    if not item.get('remove_noise'):
+        return []
+    # Escape the model path for the AVOption parser and then the filtergraph parser.
+    path = str(Path(__file__).with_name('models') / 'sh.rnnn')
+    for special in ("\\':", "\\'[],;"):
+        path = ''.join('\\' + c if c in special else c for c in path)
+    return [
+        'pan=mono|c0=0.5*c0+0.5*c1', 'aresample=48000',
+        f'arnndn=m={path}:mix=0.97', 'highpass=f=70',
+        'loudnorm=I=-16:TP=-1.5:LRA=9', 'aresample=48000',
+        'pan=stereo|c0=c0|c1=c0',
+        # Keep the clip clock sample-accurate after loudnorm flushes its last block.
+        'asetpts=N/SR/TB',
+    ]
+
 
 PRESETS = ('Neutral', 'Narration', 'Telephone', 'Echo')
 RANGES = {

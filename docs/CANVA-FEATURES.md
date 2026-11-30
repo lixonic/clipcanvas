@@ -94,7 +94,7 @@ Sources: [Audio formats](https://www.canva.com/help/upload-formats-requirements-
 | C40 | Basic color and light adjustments | Basic | Tune brightness, contrast, saturation, temperature, tint, highlights, and shadows. | Implemented locally: exposure, contrast, gamma, shadows/highlights, temperature/tint, 0–200% saturation, per-clip/group apply, preview/export (0.14.0), apply to the selection by default (0.22.0); preserve full-range import color in native previews (0.20.1), see [range validation](COLOR-RANGE.md) |
 | C41 | Blur and vignette effects | Basic / effect varies | Soften the picture or darken its edges. | New work |
 | C42 | AI video background removal | Pro | Isolate a subject and replace its background. | New work |
-| C43 | Enhance Voice | Pro | Reduce background noise around speech; usage allowance applies. | New work |
+| C43 | Enhance Voice | Pro | Reduce background noise around speech; usage allowance applies. | Local Remove noise toggle for timeline video and audio (0.28.0) |
 
 Sources: [Video filters](https://www.canva.com/features/video-filters/), [adjustment controls](https://www.canva.com/features/video-enhancer/), [video background removal](https://www.canva.com/features/video-background-remover/), [Enhance Voice eligibility](https://www.canva.com/help/enhance-voice/). Enhance Voice is speech-focused; this is not a claim of general multitrack restoration.
 

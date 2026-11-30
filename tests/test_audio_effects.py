@@ -113,6 +113,29 @@ class VoiceRenderTests(unittest.TestCase):
         self.assertAlmostEqual(self.amplitude(self.samples(bypass),.4,length=.1),dry_amp,delta=.001)
         self.assertEqual(hashlib.sha256((self.root/'tone.wav').read_bytes()).hexdigest(),digest)
 
+    def test_remove_noise_suppresses_stereo_background_in_export(self):
+        # A centred tone plus an off-centre (opposite-phase) background tone.
+        self.make_audio('mixed.wav',
+                        'aevalsrc=0.09*sin(2*PI*400*t)+0.1*sin(2*PI*2000*t)|'
+                        '0.09*sin(2*PI*400*t)-0.1*sin(2*PI*2000*t):s=48000:d=2')
+        project = self.project('mixed.wav')
+        track = project['audio'][0]
+        dry = self.root / 'dry-mix.mp4'
+        engine.render(project, dry)
+        track['remove_noise'] = True
+        wet = self.root / 'clean-mix.mp4'
+        engine.render(project, wet)
+        original, clean = self.samples(dry), self.samples(wet)
+        self.assertGreater(self.amplitude(original, .8, 2000, .2), .05)
+        self.assertGreater(self.amplitude(clean, .8, 400, .2),
+                           10 * self.amplitude(clean, .8, 2000, .2))
+        self.assertGreater(self.amplitude(clean, .8, 400, .2), .001)
+        self.assertEqual(len(clean), len(original))
+        track['out'] = 1.817
+        sample = self.root / 'clean-trim.wav'
+        engine.render_track_sample(track, sample)
+        self.assertEqual(len(self.samples(sample)), round(track['out'] * 48000))
+
     def test_tone_compressor_and_peak_limiter_change_real_samples(self):
         track=model.new_audio(self.root/'bands.wav');dry=self.root/'bands-dry.wav'
         engine.render_track_sample(track,dry)

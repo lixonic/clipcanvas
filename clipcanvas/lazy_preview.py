@@ -388,6 +388,8 @@ def _audio_preroll(item):
     speed = float(item.get('speed', 1.0))
     if abs(speed - 1.0) > 1e-6:
         preroll += 0.5
+    if item.get('remove_noise'):
+        preroll += 10.0  # Allow the dynamic loudness filter to settle before the window.
     if audio_effects.active(item):
         cfg = audio_effects.settings(item)
         if any(cfg[key] for key in ('highpass_hz', 'lowpass_hz', 'bass_db', 'treble_db')):
@@ -416,6 +418,7 @@ def _processed_audio_shifted(item, length, audible_length, seek_out, max_output_
     out_dur = min(rem_length, max_output_duration) if max_output_duration is not None else rem_length
     filters = engine._tempo(item.get('speed', 1))
     filters.extend(['apad', f'atrim=duration={engine._fmt(out_dur)}'])
+    filters.extend(audio_effects.noise_filters(item))
     filters.extend(audio_effects.filters(item))
     filters.extend([f'atrim=duration={engine._fmt(out_dur)}', f'volume={engine._fmt(item.get("volume", 1))}'])
     filters.extend(_shifted_audio_fades(item, audible_length, seek_out))
@@ -478,7 +481,7 @@ def _build_audio_window_graph(project, rows, merged_tracks, total, s0, s1, scrat
                     source_rem = clip['out'] - source_in
                     # Only decode through the end of this audio window unless an outgoing crossfade needs the clip tail.
                     if local_idx == (c_end - c_start - 1):
-                        needed_timeline = max(0.05, (t1 - (c_time + seek_out)) + 0.5)
+                        needed_timeline = max(0.05, (t1 - (c_time + seek_out)) + (3.5 if clip.get('remove_noise') else 0.5))
                         read_dur = min(source_rem, needed_timeline * speed)
                         max_out = min(effective_dur, needed_timeline)
                     else:
@@ -562,7 +565,7 @@ def _build_audio_window_graph(project, rows, merged_tracks, total, s0, s1, scrat
             seek_out = math.floor((local_offset - preroll) * RATE / 1024) * 1024 / RATE if abs(speed - 1.0) <= 1e-6 else local_offset - preroll
 
         eff_start = t_start + seek_out
-        needed_timeline = max(0.05, (t1 - eff_start) + 0.5)
+        needed_timeline = max(0.05, (t1 - eff_start) + (3.5 if track.get('remove_noise') else 0.5))
         input_idx = args.count('-i')
         if seek_out > 0:
             if is_wav and wav_src_delta is not None:

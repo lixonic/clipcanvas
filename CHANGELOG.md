@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.28.0 — 2026-11-30
+
+- Add **Audio → Remove noise** for selected timeline clips and soundtracks. Preview and export apply local speech denoising and loudness adjustment. Projects save the reversible setting and extracted audio inherits it.
+
 ## 0.27.1 — 2026-11-29
 
 - Eliminate mid-playback window-boundary stalls on timelines where video clips fade through short cards/stills (such as watermark-patched 1080×1920 sequences): advance steady and startup video window boundaries past still/card fade bridges so subsequent windows start cleanly on the zero-cost card instead of re-opening and deep-seeking the tail of the previous video clip.

@@ -269,6 +269,7 @@ def _processed_audio(item, length, audible_length=None, with_effects=True):
     """
     filters=_tempo(item.get('speed',1))
     filters.extend(['apad',f'atrim=duration={_fmt(length)}'])
+    filters.extend(audio_effects.noise_filters(item))
     if with_effects:filters.extend(audio_effects.filters(item))
     filters.extend([f'atrim=duration={_fmt(length)}',f'volume={_fmt(item.get("volume",1))}'])
     filters.extend(_audio_fades(item,length if audible_length is None else audible_length))
@@ -1706,6 +1707,7 @@ def render_audio(project, output, source='mix', progress=None, cancel=None):
         for clip in project.get('clips', []):
             clip['volume'] = 0.0 if is_still(clip) else 1.0
             clip.pop('audio_effects',None)
+            clip.pop('remove_noise', None)
     try:
         validate_project(project, check_files=True, require_clips=True)
     except ValueError as error:

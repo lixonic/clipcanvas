@@ -2391,6 +2391,15 @@ class ClipCanvasWindow(Gtk.Window):
             audio=group('Audio')
             action(audio,f'Volume for {count} selected items…' if count>1 else 'Volume and fades…',lambda:self.open_properties('Sound'))
             action(audio,'Voice effects…',self.edit_voice_effects)
+            targets = [item for _, _, item in sound_items
+                       if self.media_metadata.get(item['path'], {}).get('has_audio') is not False]
+            noise = Gtk.CheckMenuItem(label='Remove noise')
+            enabled_count = sum(bool(item.get('remove_noise')) for item in targets)
+            noise.set_sensitive(bool(targets))
+            noise.set_active(bool(targets) and enabled_count == len(targets))
+            noise.set_inconsistent(0 < enabled_count < len(targets))
+            noise.connect('toggled', lambda entry: self.set_noise_removal(targets, entry.get_active()))
+            audio.append(noise)
             audio.append(Gtk.SeparatorMenuItem())
             if count>1:
                 target='videos' if all(k=='clips' for k,_,_ in sound_items) else 'audio tracks' if all(k=='audio' for k,_,_ in sound_items) else 'items'
@@ -2458,6 +2467,20 @@ class ClipCanvasWindow(Gtk.Window):
         if candidate==self.project:return
         self.checkpoint();self.project=candidate;self.changed();self.reveal_timeline_selection()
         self.set_status(f'Audio placed in the lane at {time_text(start)}. Undo restores its previous placement.')
+
+    def set_noise_removal(self, items, enabled):
+        if self.busy or not items:
+            return
+        at = self.playhead
+        self.checkpoint()
+        for item in items:
+            if enabled:
+                item['remove_noise'] = True
+            else:
+                item.pop('remove_noise', None)
+        self.changed()
+        self.seek(at)
+        self.set_status('Noise removal ' + ('enabled.' if enabled else 'disabled.'))
 
     def edit_voice_effects(self):
         if self.selected_item() and model.is_still(self.selected_item()):return

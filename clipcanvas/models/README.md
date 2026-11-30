@@ -1,0 +1,1 @@
+sh.rnnn is the Somnolent Hogwash speech model from [GregorR/rnnoise-models](https://github.com/GregorR/rnnoise-models/tree/master/somnolent-hogwash-2018-09-01). The author describes the model data as outside copyright in the [upstream README](https://github.com/GregorR/rnnoise-models#readme).

@@ -1885,6 +1885,25 @@ class DesktopWorkflowTests(unittest.TestCase):
             while Gtk.events_pending():Gtk.main_iteration_do(False)
 
 
+    def test_remove_noise_audio_menu_toggle_and_undo(self):
+        w = ClipCanvasWindow(recovery_dir=self.fixtures.root/'noise-recovery')
+        try:
+            w.start_project(320, 180)
+            w.project['audio'] = [model.new_audio(self.fixtures.root/'music.wav')]
+            w.changed()
+            for expected in (False, True):
+                menu = w.context_menu('audio', 0)
+                entry = next(i for i in menu_items(menu) if i.get_label() == 'Remove noise')
+                self.assertEqual(entry.get_active(), expected)
+                menu.popdown()
+                entry.activate()
+                self.assertEqual(w.project['audio'][0].get('remove_noise', False), not expected)
+            w.undo()
+            self.assertTrue(w.project['audio'][0]['remove_noise'])
+        finally:
+            w.cleanup()
+            w.destroy()
+
     def test_batch_voice_effects_from_context_menu(self):
         from clipcanvas.audio_effects_ui import VoiceEffectsDialog
         w=ClipCanvasWindow(recovery_dir=self.fixtures.root/'batch-fx-recovery',
