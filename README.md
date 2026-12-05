@@ -4,7 +4,9 @@ A fast desktop video editor for Ubuntu and Windows. Pick a canvas, arrange clips
 
 > **Platform status:** Native Ubuntu 24.04 (`.deb`) and Windows 10/11 x64 (`Setup.exe` and portable `.zip`) builds via GTK 3 + FFmpeg.
 
-![ClipCanvas workspace showing media library, live preview, and timeline](docs/images/editor-workflow-0.9.0.png)
+![Portrait workspace on a 1080×1920 reel, with the media library, a spoken-word caption, and the timeline](docs/images/workspace-portrait-0.28.0.png)
+
+![Landscape workspace on a 1920×1080 project, with fades, an audio lane, and a highlighted caption](docs/images/workspace-landscape-0.28.0.png)
 
 ---
 
