@@ -142,6 +142,50 @@ def configure_windows_desktop() -> None:
         pass
 
 
+_gst_configured = False
+_WINDOWS_HW_DECODER_PLUGINS = frozenset({
+    'd3d11', 'd3d12', 'mediafoundation', 'nvcodec', 'qsv', 'amfcodec',
+})
+
+
+def windows_has_audio_output() -> bool:
+    """Return True when Windows reports at least one audio playback endpoint."""
+    if not is_windows():
+        return True
+    try:
+        return int(ctypes.windll.winmm.waveOutGetNumDevs()) > 0
+    except Exception:
+        return True
+
+
+def configure_gstreamer() -> None:
+    """Initialize GStreamer and disable unstable Windows GPU hardware decoders.
+
+    ClipCanvas's preview and scrubber pipelines read CPU-memory RGB/I420 frames
+    via ``appsink``. On Windows systems with MSYS2 or system GStreamer plugins,
+    higher-rank D3D11/D3D12/MediaFoundation/NVDEC decoders can be autoplugged by
+    ``playbin``/``decodebin`` and fail preroll on headless VMs, Basic Render
+    Driver adapters, or 4:4:4/lossless H.264 streams where ``avdec_*`` succeeds.
+    """
+    global _gst_configured
+    import gi
+    gi.require_version('Gst', '1.0')
+    from gi.repository import Gst
+    Gst.init(None)
+    if _gst_configured:
+        return
+    _gst_configured = True
+    if not is_windows():
+        return
+    registry = Gst.Registry.get()
+    for plugin_name in _WINDOWS_HW_DECODER_PLUGINS:
+        for feature in registry.get_feature_list_by_plugin(plugin_name):
+            if isinstance(feature, Gst.ElementFactory):
+                klass = feature.get_metadata('klass') or ''
+                if 'Decoder' in klass:
+                    feature.set_rank(Gst.Rank.NONE)
+
+
 def app_icon_path() -> Path | None:
     """Locate the bundled SVG application icon if present."""
     root = Path(__file__).resolve().parent.parent

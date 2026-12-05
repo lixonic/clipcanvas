@@ -53,12 +53,21 @@ def atomic_json(path, data):
             os.unlink(temporary)
 
 
+def _clean_python_env(base_env=None):
+    """Strip host bundle PYTHONHOME/PYTHONPATH before running an isolated Python."""
+    env = dict(os.environ if base_env is None else base_env)
+    env.pop("PYTHONHOME", None)
+    env.pop("PYTHONPATH", None)
+    return env
+
+
 def _windows_speech_python(root, environment):
     """Provision an MSVC CPython runtime on Windows when running under MSYS2 MinGW."""
     venv = root / "venv"
     for candidate in (venv / "Scripts" / "python.exe", venv / "python.exe"):
         if candidate.is_file():
             return candidate
+    clean_env = _clean_python_env(environment)
     probe_code = (
         "import sys; print(sys.executable); "
         "print(f'{sys.version_info[0]}.{sys.version_info[1]}'); "
@@ -72,7 +81,7 @@ def _windows_speech_python(root, environment):
         try:
             res = subprocess.run(
                 cmd + ["-c", probe_code],
-                capture_output=True, text=True, timeout=10,
+                capture_output=True, text=True, timeout=10, env=clean_env,
                 **platform_compat.subprocess_kwargs(),
             )
             if res.returncode != 0:
@@ -83,7 +92,7 @@ def _windows_speech_python(root, environment):
             major, minor = (int(x) for x in lines[1].split(".")[:2])
             if (3, 10) <= (major, minor) < (3, 13):
                 emit("progress", fraction=.02, message="Creating a private speech runtime…")
-                subprocess.run([lines[0], "-m", "venv", str(venv)], check=True, env=environment,
+                subprocess.run([lines[0], "-m", "venv", str(venv)], check=True, env=clean_env,
                                **platform_compat.subprocess_kwargs())
                 python = venv / "Scripts" / "python.exe"
                 if python.is_file():
@@ -114,14 +123,14 @@ def _windows_speech_python(root, environment):
     if not get_pip.is_file():
         urllib.request.urlretrieve(GET_PIP_URL, str(get_pip))
     python = venv / "python.exe"
-    subprocess.run([str(python), str(get_pip)], check=True, env=environment,
+    subprocess.run([str(python), str(get_pip)], check=True, env=clean_env,
                    **platform_compat.subprocess_kwargs())
     return python
 
 
 def run_setup(root, model):
     root.mkdir(parents=True, exist_ok=True)
-    environment = os.environ.copy()
+    environment = _clean_python_env()
     environment.update({"HF_HOME": str(root / "cache" / "huggingface"),
                         "PIP_CACHE_DIR": str(root / "cache" / "pip"),
                         "HF_HUB_DISABLE_TELEMETRY": "1", "HF_HUB_DISABLE_XET": "1"})

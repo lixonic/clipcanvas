@@ -12,8 +12,10 @@ import gi
 gi.require_version('Gst', '1.0')
 from gi.repository import GLib, Gst
 
-from . import engine, model, preview_cache, watermark
+from . import engine, model, platform_compat, preview_cache, watermark
 from . import lazy_preview
+
+platform_compat.configure_gstreamer()
 
 
 class PlaybackMetrics:
@@ -276,8 +278,13 @@ def _warmup_paths(project, start):
     ))
 
 
-def pipeline_description(audio_sink='autoaudiosink'):
+def pipeline_description(audio_sink=None):
     """One bounded, coordinated buffer for the picture and soundtrack."""
+    if audio_sink is None:
+        if os.environ.get('CLIPCANVAS_AUDIO_SINK') == 'fakesink' or not platform_compat.windows_has_audio_output():
+            audio_sink = 'fakesink sync=true'
+        else:
+            audio_sink = 'autoaudiosink'
     return (
         'appsrc name=source block=true max-bytes=1048576 caps=video/x-matroska '
         '! matroskademux name=demux '

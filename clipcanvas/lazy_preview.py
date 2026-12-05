@@ -330,7 +330,7 @@ def video(project, start, edge, cancel, metrics=None, proxy_policy=None):
                     expected = win_stop - win_first
                     on_launch = (lambda: metrics.mark_video_ffmpeg()) if (metrics is not None and win_idx == 0) else None
                     for data in _read(
-                        args + ['-filter_complex_script', str(path),
+                        args + engine.filter_complex_script_args(path) + [
                                 '-map', '[outvideo]', '-an', '-frames:v', str(expected),
                                 '-threads', str(decode_threads),
                                 '-c:v', 'rawvideo', '-pix_fmt', 'yuv420p', '-f', 'rawvideo', 'pipe:1'],
@@ -686,7 +686,7 @@ def audio(project, start, cancel, metrics=None):
             expected_bytes = (s1 - cursor) * BYTES_PER_SAMPLE_FRAME
             delivered_bytes = 0
             for data in _read(
-                args + ['-filter_complex_script', str(path),
+                args + engine.filter_complex_script_args(path) + [
                         '-map', '[outaudio]', '-vn', '-threads', '1',
                         '-c:a', 'pcm_s16le', '-ar', str(RATE), '-ac', str(CHANNELS),
                         '-f', 's16le', 'pipe:1'],

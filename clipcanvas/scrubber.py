@@ -19,9 +19,9 @@ gi.require_version('GdkPixbuf', '2.0')
 from gi.repository import Gst, Gdk, GdkPixbuf, GLib
 
 from . import watermark
-from . import color_grading, engine, model, visuals
+from . import color_grading, engine, model, platform_compat, visuals
 
-Gst.init(None)
+platform_compat.configure_gstreamer()
 
 
 class _FullRangeFilter:

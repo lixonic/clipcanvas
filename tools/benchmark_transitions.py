@@ -35,7 +35,7 @@ def measure(effect, variant, width, height, fps, duration):
         graph=Path(root)/'graph.txt';graph.write_text(';\n'.join(filters))
         begun=time.perf_counter()
         result=subprocess.run([binary,'-v','error','-nostdin','-filter_complex_threads','1']+args+
-            ['-filter_complex_script',str(graph),'-map',f'[{output}]','-an','-t',str(duration),
+            engine.filter_complex_script_args(graph)+['-map',f'[{output}]','-an','-t',str(duration),
              '-threads','1','-progress','pipe:1','-f','null','-'],env=env,capture_output=True,text=True,timeout=180)
         result.check_returncode()
         elapsed=(time.perf_counter()-begun)*1000

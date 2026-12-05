@@ -349,7 +349,12 @@ def setup_transcription(runtime_dir=None, model="small", progress=None, cancel=N
         raise CaptionError("The speech setup helper is missing. Reinstall ClipCanvas.")
     if progress:
         progress(0.0, "Setting up speech recognition…")
-    return _run_worker([sys.executable, "-u", str(helper), "--runtime-dir",
+    runner_python = sys.executable
+    if os.name == "nt":
+        console_python = Path(sys.executable).with_name("python.exe")
+        if console_python.is_file():
+            runner_python = str(console_python)
+    return _run_worker([runner_python, "-u", str(helper), "--runtime-dir",
                         str(transcription_dir(runtime_dir)), "--model", model], progress, cancel)
 
 
@@ -376,6 +381,8 @@ def generate_from_audio(path, runtime_dir=None, model="small", language=None, pr
     if not status["ready"]:
         raise CaptionError("Download a speech model in Captions first.")
     environment = os.environ.copy()
+    environment.pop("PYTHONHOME", None)
+    environment.pop("PYTHONPATH", None)
     environment.update({"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
                         "HF_HUB_DISABLE_TELEMETRY": "1", "HF_HOME": str(transcription_dir(runtime_dir) / "cache")})
     if progress:

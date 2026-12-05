@@ -81,6 +81,38 @@ def _tool(name):
     raise RenderError("FFmpeg is not available. Reinstall ClipCanvas or install FFmpeg, then reopen ClipCanvas.")
 
 
+@lru_cache(maxsize=4)
+def _filter_complex_file_flag(binary):
+    """Select the FFmpeg CLI flag that reads a complex filtergraph from a file.
+
+    FFmpeg 7.0+ introduced ``-/filter_complex <file>`` and FFmpeg 9.0+ removed
+    ``-filter_complex_script <file>``, while FFmpeg <= 6.x only accepts
+    ``-filter_complex_script <file>``.
+    """
+    _, env = _tool("ffmpeg")
+    try:
+        with tempfile.TemporaryDirectory(prefix="clipcanvas-fc-probe-") as scratch:
+            probe_graph = Path(scratch) / "probe.txt"
+            probe_graph.write_text("anullsrc=r=8000:cl=mono,atrim=end_sample=1[a]", encoding="utf-8")
+            check = subprocess.run(
+                [binary, "-nostdin", "-hide_banner", "-loglevel", "error",
+                 "-/filter_complex", str(probe_graph), "-map", "[a]", "-f", "null", "-"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                env=env, timeout=5, **platform_compat.subprocess_kwargs(),
+            )
+            if check.returncode == 0:
+                return "-/filter_complex"
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return "-filter_complex_script"
+
+
+def filter_complex_script_args(graph_path):
+    """Return ``[flag, str(graph_path)]`` compatible with FFmpeg 6.x through 9.x+."""
+    binary, _ = _tool("ffmpeg")
+    return [_filter_complex_file_flag(binary), str(graph_path)]
+
+
 def _fraction(value):
     try:
         top, bottom = str(value).split("/")
@@ -1392,8 +1424,8 @@ def preview_frame(project, seconds, cancel=None, preview_edge=640, *, auto_proxy
         graph_path.write_text(graph, encoding='utf-8')
         picture = Path(scratch)/'picture.rgb'
         arguments = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
-                     '-filter_complex_threads', '1'] + args + [
-                     '-filter_complex_script', str(graph_path), '-ss', _fmt(seconds),
+                     '-filter_complex_threads', '1'] + args + filter_complex_script_args(graph_path) + [
+                     '-ss', _fmt(seconds),
                      '-map', '[outvideo]', '-an', '-frames:v', '1', '-threads', '1',
                      '-c:v', 'rawvideo', '-pix_fmt', 'rgb24', '-f', 'rawvideo',
                      '-progress', 'pipe:1', str(picture)]
@@ -1458,8 +1490,8 @@ def live_stream(project, start=0, cancel=None, preview_edge=640, status=None, *,
         graph_path = Path(scratch)/'filters.txt'
         graph_path.write_text(graph, encoding='utf-8')
         arguments = [binary, '-nostdin', '-hide_banner', '-loglevel', 'error',
-                     '-filter_complex_threads', '1'] + args + [
-                     '-filter_complex_script', str(graph_path), '-ss', _fmt(start),
+                     '-filter_complex_threads', '1'] + args + filter_complex_script_args(graph_path) + [
+                     '-ss', _fmt(start),
                      '-map', '[outvideo]', '-map', '[liveaudio]',
                      '-c:v', 'rawvideo', '-pix_fmt', 'yuv420p', '-threads', '1',
                      '-c:a', 'pcm_s16le', '-ar', '48000', '-ac', '2',
@@ -1749,8 +1781,8 @@ def render(project, output, preview=False, progress=None, cancel=None, quality="
                     if progress:
                         progress(value, message)
                 arguments = ["-nostdin", "-hide_banner", "-loglevel", "warning", "-y",
-                             "-filter_complex_threads", str(_render_filter_threads(preview))] + device_args + input_args + [
-                             "-filter_complex_script", str(selected_graph), "-map", video_label, "-map", "[outaudio]"] + selected_encoding + [
+                             "-filter_complex_threads", str(_render_filter_threads(preview))] + device_args + input_args + filter_complex_script_args(selected_graph) + [
+                             "-map", video_label, "-map", "[outaudio]"] + selected_encoding + [
                              "-threads", str(min(4, os.cpu_count() or 2)), "-ar", "48000", "-ac", "2", "-t", _fmt(seconds),
                              "-max_muxing_queue_size", "2048", "-progress", "pipe:1", "-stats_period", "0.2", temporary]
                 try:
@@ -1836,8 +1868,8 @@ def render_audio(project, output, source='mix', progress=None, cancel=None):
             inputs, graph, seconds = _graph(project, audio_only=True, scratch=scratch, cancel=cancel)
             graph_path = Path(scratch)/'audio-filters.txt'
             graph_path.write_text(graph, encoding='utf-8')
-            arguments = ['-nostdin', '-hide_banner', '-loglevel', 'warning', '-y', '-filter_complex_threads', '1'] + inputs + [
-                '-filter_complex_script', str(graph_path), '-map', '[outaudio]', '-vn', '-c:a', 'pcm_s16le',
+            arguments = ['-nostdin', '-hide_banner', '-loglevel', 'warning', '-y', '-filter_complex_threads', '1'] + inputs + filter_complex_script_args(graph_path) + [
+                '-map', '[outaudio]', '-vn', '-c:a', 'pcm_s16le',
                 '-ar', '16000', '-ac', '1', '-t', _fmt(seconds), '-progress', 'pipe:1', '-stats_period', '0.2', temporary]
             _execute(arguments, seconds, progress, cancel, Path(scratch)/'ffmpeg.log')
         if cancel is not None and cancel.is_set():

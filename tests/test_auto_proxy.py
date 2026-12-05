@@ -472,7 +472,7 @@ class AutoProxyTests(unittest.TestCase):
                     gp = Path(scratch) / 'ref.txt'
                     gp.write_text(graph, encoding='utf-8')
                     ref = subprocess.check_output([
-                        self.ffmpeg, '-v', 'error', *args, '-filter_complex_script', str(gp),
+                        self.ffmpeg, '-v', 'error', *args, *engine.filter_complex_script_args(gp),
                         '-ss', engine._fmt(fast['position']), '-map', '[outvideo]', '-frames:v', '1',
                         '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1',
                     ], env=self.env)

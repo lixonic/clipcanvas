@@ -1,5 +1,5 @@
 [Setup]
-AppId={{B8C24E17-6E4A-4B61-A5A3-5F84F2D19A20}}
+AppId={{B8C24E17-6E4A-4B61-A5A3-5F84F2D19A20}
 AppName=ClipCanvas
 AppVersion={#MyAppVersion}
 AppVerName=ClipCanvas {#MyAppVersion}

@@ -6,6 +6,7 @@ allows the exact same canvas treatment for a thumbnail and a playing video.
 
 import logging
 import math
+import os
 from pathlib import Path
 import threading
 
@@ -17,11 +18,11 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Gst", "1.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gst, Gtk, Pango, PangoCairo
-from . import ui_theme
+from . import platform_compat, ui_theme
 from .live_player import StreamPlayer
 
 
-Gst.init(None)
+platform_compat.configure_gstreamer()
 _LOG = logging.getLogger(__name__)
 
 
@@ -89,7 +90,12 @@ class VideoCanvas(Gtk.DrawingArea):
         self._sample_handler = self._sink.connect("new-sample", self._new_sample)
         self._preroll_handler = self._sink.connect("new-preroll", self._new_preroll)
         self._pipeline.set_property("video-sink", self._sink)
-        audio = Gst.ElementFactory.make("autoaudiosink", None)
+        if os.environ.get("CLIPCANVAS_AUDIO_SINK") == "fakesink" or not platform_compat.windows_has_audio_output():
+            audio = Gst.ElementFactory.make("fakesink", None)
+            if audio is not None:
+                audio.set_property("sync", True)
+        else:
+            audio = Gst.ElementFactory.make("autoaudiosink", None)
         if audio is not None:
             self._pipeline.set_property("audio-sink", audio)
         self._bus = self._pipeline.get_bus()

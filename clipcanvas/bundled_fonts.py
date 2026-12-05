@@ -40,7 +40,7 @@ def _load_win_fontconfig():
 @lru_cache(maxsize=1)
 def register():
     """Add app fonts to the active font backend without installing into system folders."""
-    files = sorted((Path(__file__).parent/'fonts').glob('*/*.ttf'))
+    files = sorted((Path(__file__).resolve().parent/'fonts').glob('*/*.ttf'))
     if sys.platform == 'win32':
         if not files:
             raise RuntimeError('Bundled Malayalam fonts are missing. Reinstall ClipCanvas.')
@@ -67,7 +67,14 @@ def register():
         import gi
         gi.require_version('PangoCairo', '1.0')
         from gi.repository import PangoCairo
-        PangoCairo.FontMap.get_default().changed()
+        font_map = PangoCairo.FontMap.get_default()
+        if hasattr(font_map, 'add_font_file'):
+            for path in files:
+                try:
+                    font_map.add_font_file(str(path))
+                except Exception:
+                    pass
+        font_map.changed()
         return True
     if not sys.platform.startswith('linux'):
         return False

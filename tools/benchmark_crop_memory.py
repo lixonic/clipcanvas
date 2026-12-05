@@ -34,9 +34,12 @@ def measure(project, memory_limit_mib=300, timeout=30, renderer=engine):
         args, graph, duration = renderer._graph(project, True, root, preview_edge=0)
         script = root/'filters.txt'; script.write_text(graph)
         binary, env = renderer._tool('ffmpeg')
+        fc_args = (renderer.filter_complex_script_args(script)
+                   if hasattr(renderer, 'filter_complex_script_args')
+                   else ['-filter_complex_script', str(script)])
         command = [binary, '-nostdin', '-hide_banner', '-loglevel', 'error',
-                   '-filter_complex_threads', '1']+args+[
-                   '-filter_complex_script', str(script), '-map', '[outvideo]',
+                   '-filter_complex_threads', '1']+args+fc_args+[
+                   '-map', '[outvideo]',
                    '-map', '[outaudio]', '-c:v', 'rawvideo', '-pix_fmt', 'yuv420p',
                    '-threads', '1', '-c:a', 'pcm_s16le', '-t', str(duration),
                    '-progress', 'pipe:1', '-f', 'null', '-']

@@ -59,8 +59,22 @@ jobs:
       - name: Run Windows core and rendering tests
         run: |
           python - <<'PY'
+          import os
+          from pathlib import Path
           import sys
           import unittest
+
+          class _Tee:
+              def __init__(self, *streams):
+                  self._streams = streams
+              def write(self, data):
+                  for stream in self._streams:
+                      stream.write(data)
+                      stream.flush()
+                  return len(data)
+              def flush(self):
+                  for stream in self._streams:
+                      stream.flush()
 
           sys.path[:0] = ['tests', '.']
           modules = [
@@ -78,10 +92,42 @@ jobs:
               'test_auto_proxy',
               'test_caption_highlights',
           ]
-          suite = unittest.defaultTestLoader.loadTestsFromNames(modules)
-          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          log_path = Path(os.environ.get('RUNNER_TEMP', '.')) / 'clipcanvas-tests.log'
+          with log_path.open('w', encoding='utf-8', errors='replace') as log_file:
+              suite = unittest.defaultTestLoader.loadTestsFromNames(modules)
+              result = unittest.TextTestRunner(stream=_Tee(sys.stderr, log_file), verbosity=2).run(suite)
           sys.exit(0 if result.wasSuccessful() else 1)
           PY
+
+      - name: Report failing tests
+        if: failure()
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          log = Path(os.environ.get('RUNNER_TEMP', '.')) / 'clipcanvas-tests.log'
+          if log.is_file():
+              text = log.read_text(encoding='utf-8', errors='replace')
+              for line in text.splitlines():
+                  if line.startswith(('FAIL: ', 'ERROR: ')):
+                      message = line.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+                      print('::error::' + message)
+              separator = '=' * 70
+              details = text[text.find(separator):] if separator in text else text[-12000:]
+              summary_path = os.environ.get('GITHUB_STEP_SUMMARY')
+              if summary_path:
+                  with open(summary_path, 'a', encoding='utf-8') as summary:
+                      summary.write('## Windows test failure details\n\n```text\n' + details[-30000:] + '\n```\n')
+          PY
+
+      - name: Ensure Inno Setup 6 is installed
+        shell: pwsh
+        run: |
+          if (-not ((Get-Command ISCC.exe -ErrorAction SilentlyContinue) -or
+                    (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") -or
+                    (Test-Path "$env:ProgramFiles\Inno Setup 6\ISCC.exe"))) {
+              choco install innosetup --no-progress -y
+          }
 
       - name: Build Windows portable bundle and Inno Setup installer
         run: |
@@ -138,7 +184,8 @@ jobs:
           assert exe.is_file(), f'Missing {exe}'
           exe_imports = build_windows.pe_imports(exe)
           assert not any(d.lower().startswith(('libgcc', 'libwinpthread', 'libstdc++')) for d in exe_imports), exe_imports
-          from clipcanvas import bundled_fonts, engine, model, watermark
+          from clipcanvas import bundled_fonts, engine, model, visuals, watermark
+          import cairo
           assert bundled_fonts.register(), 'Bundled Malayalam font registration failed'
           ffmpeg_bin, _ = engine._tool('ffmpeg')
           ffprobe_bin, _ = engine._tool('ffprobe')
@@ -148,6 +195,11 @@ jobs:
           with tempfile.TemporaryDirectory() as d:
               proj = model.new_project(320, 180)
               proj['clips'] = [model.new_card('#224466', 0.5)]
+              proj['captions'] = [model.new_caption('Hello മലയാളം', 0.0, 0.5)]
+              preview = engine.preview_frame(proj, 0.1, preview_edge=0)
+              assert len(preview['pixels']) == 320 * 180 * 3
+              surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 320, 180)
+              visuals.draw(cairo.Context(surface), proj, 0.1, (0, 0, 320, 180))
               out = Path(d) / 'smoke.mp4'
               engine.render(proj, out)
               assert out.is_file() and out.stat().st_size > 0

@@ -7,7 +7,8 @@ import unittest
 from unittest import mock
 
 import build_windows
-from clipcanvas import audio_effects, color_grading, engine, platform_compat, watermark
+from clipcanvas import audio_effects, captions, color_grading, engine, platform_compat, watermark
+from tools import setup_transcription
 
 
 def _make_synthetic_pe64(dll_names: list[str]) -> bytes:
@@ -200,6 +201,81 @@ class PlatformWindowsTests(unittest.TestCase):
                 _, _, _, _, _, _, size, offset = struct.unpack_from("<BBBBHHII", data, 6 + idx * 16)
                 self.assertEqual(data[offset:offset + 8], b"\x89PNG\r\n\x1a\n")
                 self.assertGreater(size, 64)
+
+    def test_ffmpeg_filter_complex_flag_supports_ffmpeg_9_and_legacy(self):
+        engine._filter_complex_file_flag.cache_clear()
+        try:
+            with mock.patch.object(engine, "_tool", return_value=("/fake/ffmpeg9", None)), \
+                 mock.patch.object(engine.subprocess, "run", return_value=mock.Mock(returncode=0)) as run_mock:
+                self.assertEqual(engine.filter_complex_script_args("graph.txt"), ["-/filter_complex", "graph.txt"])
+                self.assertIn("-/filter_complex", run_mock.call_args[0][0])
+
+            engine._filter_complex_file_flag.cache_clear()
+            with mock.patch.object(engine, "_tool", return_value=("/fake/ffmpeg6", None)), \
+                 mock.patch.object(engine.subprocess, "run", return_value=mock.Mock(returncode=8)):
+                self.assertEqual(
+                    engine.filter_complex_script_args("graph.txt"),
+                    ["-filter_complex_script", "graph.txt"],
+                )
+        finally:
+            engine._filter_complex_file_flag.cache_clear()
+
+    def test_configure_gstreamer_demotes_windows_gpu_decoders_only(self):
+        try:
+            import gi
+            gi.require_version("Gst", "1.0")
+            from gi.repository import Gst
+        except (ImportError, ValueError):
+            self.skipTest("GStreamer is required")
+
+        class FakeFeature(Gst.ElementFactory.__mro__[1]):
+            pass
+
+        d3d_dec = mock.MagicMock(spec=Gst.ElementFactory)
+        d3d_dec.get_metadata.return_value = "Codec/Decoder/Video/Hardware"
+        d3d_sink = mock.MagicMock(spec=Gst.ElementFactory)
+        d3d_sink.get_metadata.return_value = "Sink/Video"
+
+        def fake_features(plugin_name):
+            return [d3d_dec, d3d_sink] if plugin_name == "d3d11" else []
+
+        fake_registry = mock.Mock()
+        fake_registry.get_feature_list_by_plugin.side_effect = fake_features
+        saved = platform_compat._gst_configured
+        try:
+            platform_compat._gst_configured = False
+            with mock.patch.object(platform_compat, "is_windows", return_value=True), \
+                 mock.patch.object(Gst.Registry, "get", return_value=fake_registry):
+                platform_compat.configure_gstreamer()
+            d3d_dec.set_rank.assert_called_once_with(Gst.Rank.NONE)
+            d3d_sink.set_rank.assert_not_called()
+        finally:
+            platform_compat._gst_configured = saved
+
+    def test_speech_subprocesses_strip_bundled_pythonhome_and_pythonpath(self):
+        with mock.patch.dict(os.environ, {"PYTHONHOME": "/bundle", "PYTHONPATH": "/bundle"}, clear=False):
+            cleaned = setup_transcription._clean_python_env()
+            self.assertNotIn("PYTHONHOME", cleaned)
+            self.assertNotIn("PYTHONPATH", cleaned)
+
+            with tempfile.TemporaryDirectory() as d:
+                wav = Path(d) / "speech.wav"
+                wav.write_bytes(b"RIFF")
+                captured_env = {}
+
+                def fake_worker(cmd, progress, cancel, env=None):
+                    captured_env.update(env or {})
+                    return {"language": "en", "captions": []}
+
+                with mock.patch.object(
+                    captions,
+                    "runtime_status",
+                    return_value={"ready": True, "python": "python", "model_path": d},
+                ), mock.patch.object(captions, "_run_worker", side_effect=fake_worker):
+                    captions.generate_from_audio(wav, runtime_dir=d, language="en")
+
+                self.assertNotIn("PYTHONHOME", captured_env)
+                self.assertNotIn("PYTHONPATH", captured_env)
 
 
 if __name__ == "__main__":
