@@ -514,6 +514,7 @@ class AutoProxyUITests(unittest.TestCase):
         self.fail('Timed out waiting for GTK condition')
 
     def test_import_auto_proxy_ui_controls_badges_and_preference_persistence(self):
+        from gi.repository import Gtk
         from clipcanvas.app import ClipCanvasWindow
         cache_dir = self.root / 'ui-cache'
         prefs_dir = self.root / 'ui-prefs'
@@ -530,10 +531,14 @@ class AutoProxyUITests(unittest.TestCase):
                 w.import_paths([str(self.heavy)], add_to_timeline=True)
                 # Import finishes immediately while proxy builds in background.
                 self.pump(lambda: not w.busy and len(w.project['clips']) == 1)
-                # Wait for auto-proxy build to complete and surface the 'Proxy' badge on the library tile.
+                # Wait for auto-proxy build to complete and reflect proxy readiness in the library tile tooltip
+                # without overlaying a 'Proxy' text label on top of the thumbnail.
                 resolved = preview_cache.ProxyManager._resolve(self.heavy)
                 self.pump(lambda: (w.proxy_manager.status_for(self.heavy) or {}).get('state') == 'ready')
-                self.pump(lambda: resolved in w._asset_badges and w._asset_badges[resolved][0].get_text() == 'Proxy')
+                self.pump(lambda: resolved in w._asset_badges and 'editing proxy ready' in (w._asset_badges[resolved][0].get_tooltip_text() or ''))
+                preview_overlay = w.assets.get_children()[0].add_button.get_child().get_children()[0]
+                overlay_texts = [c.get_text() for c in preview_overlay.get_children() if isinstance(c, Gtk.Label)]
+                self.assertFalse(any('proxy' in t.lower() for t in overlay_texts))
                 self.assertFalse(w.proxy_pill.get_visible(), 'Proxy pill hides cleanly once all builds finish')
 
                 # Pause / Resume toggle works cleanly.

@@ -74,21 +74,6 @@ CSS = b'''
 .clipcanvas .media-tile-footer {
     padding: 0 5px 4px 7px;
 }
-.clipcanvas .proxy-badge {
-    color: white;
-    background-color: rgba(24, 24, 30, 0.82);
-    padding: 1px 5px;
-    border-radius: 4px;
-    font-size: 0.78em;
-    font-weight: bold;
-}
-.clipcanvas .proxy-badge.ready {
-    background-color: rgba(24, 128, 56, 0.88);
-}
-.clipcanvas .proxy-badge.building {
-    background-color: alpha(@theme_selected_bg_color, 0.92);
-    color: @theme_selected_fg_color;
-}
 .clipcanvas button.proxy-pill {
     padding: 2px 10px;
     border-radius: 14px;

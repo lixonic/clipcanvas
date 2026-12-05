@@ -1370,28 +1370,21 @@ class ClipCanvasWindow(Gtk.Window):
     def _on_proxy_change(self,snapshot):
         GLib.idle_add(self._apply_proxy_snapshot,snapshot)
 
-    def _apply_asset_badge(self,badge,button_widget,path,info):
-        ctx=badge.get_style_context()
-        for name in ('ready','building'):ctx.remove_class(name)
+    def _apply_asset_badge(self,button_widget,path,info):
         base_tip='Add to timeline: '+path
         if not info or info.get('state') in ('original',None):
-            badge.hide()
             button_widget.set_tooltip_text(base_tip)
             return
         state=info.get('state')
         if state=='ready':
-            badge.set_text('Proxy');ctx.add_class('ready');badge.show()
             edge=info.get('edge') or 0
             button_widget.set_tooltip_text(f'{base_tip}\nFast {edge}p editing proxy ready — exports use the original file.')
         elif state=='building':
             pct=int(max(0.0,min(1.0,float(info.get('progress',0.0))))*100)
-            badge.set_text(f'{pct}%');ctx.add_class('building');badge.show()
             button_widget.set_tooltip_text(f'{base_tip}\nOptimizing fast editing proxy in background ({pct}%)…')
         elif state=='queued':
-            badge.set_text('Proxy…');badge.show()
             button_widget.set_tooltip_text(f'{base_tip}\nQueued for background editing proxy optimization.')
         else:
-            badge.hide()
             reason=info.get('reason','')
             button_widget.set_tooltip_text(f'{base_tip}\nUsing original file ({reason}).' if reason else base_tip)
 
@@ -1445,8 +1438,8 @@ class ClipCanvasWindow(Gtk.Window):
             f"Cache: {self._format_bytes(snapshot['cache_bytes'])} ({snapshot['cache_files']} file(s)) · limit {self._format_bytes(preview_cache.MAX_BYTES)}"
         )
         statuses=snapshot['statuses']
-        for resolved,(badge,btn,raw_path) in list(self._asset_badges.items()):
-            self._apply_asset_badge(badge,btn,raw_path,statuses.get(resolved))
+        for resolved,(btn,raw_path) in list(self._asset_badges.items()):
+            self._apply_asset_badge(btn,raw_path,statuses.get(resolved))
         if self.canvas.live and not self.canvas.loading:
             self.playback_loading(False)
         return False
@@ -2035,21 +2028,16 @@ class ClipCanvasWindow(Gtk.Window):
                 duration=label(time_text(item['duration']),'media-duration');duration.set_halign(Gtk.Align.END);duration.set_valign(Gtk.Align.END)
                 duration.set_margin_end(4);duration.set_margin_bottom(4);preview.add_overlay(duration)
                 preview.set_overlay_pass_through(duration,True)
-            proxy_badge=None
-            if kind=='clips':
-                proxy_badge=label('','proxy-badge');proxy_badge.set_halign(Gtk.Align.START);proxy_badge.set_valign(Gtk.Align.START)
-                proxy_badge.set_margin_start(4);proxy_badge.set_margin_top(4);proxy_badge.set_no_show_all(True)
-                preview.add_overlay(proxy_badge);preview.set_overlay_pass_through(proxy_badge,True)
             content.pack_start(preview,False,False,0)
             name=label(Path(item['path']).name,'media-name');name.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
             name.set_width_chars(10 if portrait else 12);name.set_max_width_chars(10 if portrait else 12)
             name.set_margin_start(2);name.set_margin_end(2)
             content.pack_start(name,False,False,0)
             b.add(content);b.set_tooltip_text('Add to timeline: '+item['path'])
-            if proxy_badge is not None:
+            if kind=='clips':
                 resolved=preview_cache.ProxyManager._resolve(item['path'])
-                self._asset_badges[resolved]=(proxy_badge,b,item['path'])
-                self._apply_asset_badge(proxy_badge,b,item['path'],self.proxy_manager.status_for(item['path']))
+                self._asset_badges[resolved]=(b,item['path'])
+                self._apply_asset_badge(b,item['path'],self.proxy_manager.status_for(item['path']))
             b.get_accessible().set_name('Add '+Path(item['path']).name+' to timeline')
             asset_id=item['id'];b.media_asset_id=asset_id
             b.connect('clicked',lambda _,key=asset_id:self.add_library_asset(key))
