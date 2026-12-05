@@ -1820,6 +1820,7 @@ class ClipCanvasWindow(Gtk.Window):
         self.portrait_split.set_visible(portrait)
         self.workspace_mode = mode
         self.workspace_items[mode].set_active(True)
+        self.layer_tools.set_workspace_mode(portrait)
         self.refresh_assets()
         self.apply_workspace_positions()
         if expanded is not None:

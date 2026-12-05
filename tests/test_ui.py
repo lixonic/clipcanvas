@@ -562,8 +562,24 @@ class DesktopWorkflowTests(unittest.TestCase):
             self.assertFalse(w.media_hint.get_visible())
             self.assertTrue(w.library_count_label.get_visible())
             self.assertIn('2 items', w.library_count_label.get_text())
+            self.assertEqual(w.layer_tools.layers_actions.get_orientation(), Gtk.Orientation.HORIZONTAL)
+            self.assertEqual(w.layer_tools.overlay_controls.get_orientation(), Gtk.Orientation.HORIZONTAL)
+            self.assertEqual(w.layer_tools.caption_gen_row.get_orientation(), Gtk.Orientation.HORIZONTAL)
+            self.assertEqual(w.layer_tools.caption_tools_row.get_orientation(), Gtk.Orientation.HORIZONTAL)
+            self.assertFalse(w.layer_tools.layers_hint.get_visible())
+            self.assertFalse(w.layer_tools.captions_hint.get_visible())
             self.assertEqual(w.viewer_aspect_badge.get_text(), '9:16')
             self.assertIs(w.preview_label.get_parent(), w.viewer_toolbar)
+            # Wide CaptionStyleEditor exposes and round-trips every style control.
+            from clipcanvas.text_style_ui import CaptionStyleEditor
+            wide_host = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            wide_editor = CaptionStyleEditor(wide_host, w.project['caption_style'], w.preferences, wide=True)
+            wide_editor.preset_buttons['highlight'].clicked()
+            wide_editor.align.set_active_id('left')
+            wide_editor.vertical.set_active_id('top')
+            wide_result = wide_editor.read_into(copy.deepcopy(w.project['caption_style']))
+            self.assertTrue(wide_result['word_highlight'])
+            self.assertEqual(wide_result['align'], 'left')
             # Media thumbnails fill portrait cards vertically in portrait mode.
             row = w.assets.get_children()[0]
             preview = row.add_button.get_child().get_children()[0]
@@ -581,6 +597,9 @@ class DesktopWorkflowTests(unittest.TestCase):
             self.pump(lambda: w.workspace_mode == 'standard' and not w._workspace_restore_id)
             self.assertIs(w.preview_label.get_parent(), w.playback)
             self.assertEqual(w.media_controls.get_orientation(), Gtk.Orientation.VERTICAL)
+            self.assertEqual(w.layer_tools.layers_actions.get_orientation(), Gtk.Orientation.VERTICAL)
+            self.assertEqual(w.layer_tools.caption_gen_row.get_orientation(), Gtk.Orientation.VERTICAL)
+            self.assertEqual(w.layer_tools.caption_tools_row.get_orientation(), Gtk.Orientation.VERTICAL)
             self.assertGreaterEqual(w.play_button.get_size_request()[1], 52)
             row = w.assets.get_children()[0]
             preview = row.add_button.get_child().get_children()[0]

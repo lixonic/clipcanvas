@@ -169,6 +169,66 @@ CSS = b'''
 .clipcanvas .caption-row:hover .caption-delete,
 .clipcanvas .caption-delete:hover,
 .clipcanvas .caption-delete:focus { opacity: 1; }
+.clipcanvas .layer-selection-bar {
+    padding: 6px 12px;
+    border-bottom: 1px solid alpha(@theme_fg_color, 0.12);
+    background-color: alpha(@theme_selected_bg_color, 0.08);
+}
+.clipcanvas .panel-list {
+    background-color: transparent;
+    padding: 8px 12px;
+}
+.clipcanvas .panel-list row {
+    padding: 0;
+    margin-bottom: 6px;
+    background-color: transparent;
+}
+.clipcanvas button.panel-row-card {
+    padding: 6px 10px;
+    border: 1px solid alpha(@theme_fg_color, 0.14);
+    border-radius: 7px;
+    background-image: none;
+    background-color: alpha(@theme_fg_color, 0.035);
+    box-shadow: none;
+}
+.clipcanvas button.panel-row-card:hover {
+    border-color: alpha(@theme_selected_bg_color, 0.65);
+    background-color: alpha(@theme_fg_color, 0.065);
+}
+.clipcanvas .kind-badge {
+    padding: 1px 6px;
+    border-radius: 4px;
+    background-color: alpha(@theme_fg_color, 0.10);
+    font-size: 0.80em;
+    font-weight: 600;
+}
+.clipcanvas .time-pill {
+    padding: 1px 6px;
+    border-radius: 4px;
+    background-color: alpha(@theme_fg_color, 0.07);
+    color: alpha(@theme_fg_color, 0.72);
+    font-size: 0.82em;
+}
+.clipcanvas .empty-state {
+    padding: 24px 16px;
+    color: alpha(@theme_fg_color, 0.55);
+}
+.clipcanvas .style-dialog-card {
+    padding: 10px 12px;
+    border: 1px solid alpha(@theme_fg_color, 0.13);
+    border-radius: 8px;
+    background-color: alpha(@theme_fg_color, 0.025);
+}
+.clipcanvas .style-preview-frame {
+    border: 1px solid alpha(@theme_fg_color, 0.18);
+    border-radius: 7px;
+    padding: 2px;
+    background-color: rgba(0, 0, 0, 0.25);
+}
+.clipcanvas button.style-preset-btn {
+    padding: 4px;
+    border-radius: 7px;
+}
 '''
 
 

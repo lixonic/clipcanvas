@@ -11,30 +11,79 @@ def column(spacing=8):
     return Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
 
 
+def _card(title=None, spacing=8):
+    box = column(spacing)
+    box.get_style_context().add_class('style-dialog-card')
+    if title:
+        heading = Gtk.Label(label=title, xalign=0)
+        heading.get_style_context().add_class('section')
+        box.pack_start(heading, False, False, 0)
+    return box
+
+
+def _pair(title, widget):
+    line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    lbl = Gtk.Label(label=title, xalign=0)
+    line.pack_start(lbl, True, True, 0)
+    line.pack_end(widget, False, False, 0)
+    return line
+
+
+def _spin(low, high, step, width_chars=4):
+    spin = Gtk.SpinButton.new_with_range(low, high, step)
+    spin.set_digits(1 if step < 1 else 0)
+    spin.set_width_chars(width_chars)
+    return spin
+
+
 class TextStyleEditor:
     presets = text_styles.PRESETS
 
-    def __init__(self, parent, style):
+    def __init__(self, parent, style, wide=False):
         self.base = copy.deepcopy(style)
+        self.wide = bool(wide)
         self.loading = True
         self.sample = 'Your words stay editable'
         self.preset_buttons = {}
-        label = Gtk.Label(label='Text styles', xalign=0)
-        label.get_style_context().add_class('section')
-        parent.pack_start(label, False, False, 0)
-        grid = Gtk.Grid(column_spacing=6, row_spacing=6, column_homogeneous=True)
+        if self.wide:
+            self._build_wide_base(parent)
+        else:
+            self._build_compact_base(parent)
+        self.set_style(style)
+        self.loading = False
+        self.font.connect('font-set', self.changed)
+        for widget in (self.bold, self.italic):widget.connect('toggled', self.changed)
+        for widget in self.colors.values():widget.connect('color-set', self.changed)
+        for widget in (self.align, self.background_mode):widget.connect('changed', self.changed)
+        for widget in (self.outline, self.background_radius, self.background_padding,
+                       self.shadow_x, self.shadow_y, self.shadow_blur):widget.connect('value-changed', self.changed)
+
+    def _make_preset_grid(self, tile_w, tile_h):
+        grid = Gtk.Grid(column_spacing=8 if self.wide else 6,
+                        row_spacing=8 if self.wide else 6,
+                        column_homogeneous=True)
         for index, (key, title, description) in enumerate(self.presets):
             button = Gtk.Button()
-            content = column(3);content.set_border_width(4)
-            preview = Gtk.DrawingArea();preview.set_size_request(126, 44)
+            button.get_style_context().add_class('style-preset-btn')
+            content = column(4 if self.wide else 3)
+            content.set_border_width(4)
+            preview = Gtk.DrawingArea()
+            preview.set_size_request(tile_w, tile_h)
             preview.connect('draw', self.draw_preset, key)
             content.pack_start(preview, False, False, 0)
             content.pack_start(Gtk.Label(label=title), False, False, 0)
-            button.add(content);button.set_tooltip_text(description+' Words, timing and placement stay unchanged.')
-            button.connect('clicked', lambda _, p=key:self.choose(p))
+            button.add(content)
+            button.set_tooltip_text(description + ' Words, timing and placement stay unchanged.')
+            button.connect('clicked', lambda _, p=key: self.choose(p))
             grid.attach(button, index % 2, index // 2, 1, 1)
             self.preset_buttons[key] = button
-        parent.pack_start(grid, False, False, 0)
+        return grid
+
+    def _build_compact_base(self, parent):
+        label = Gtk.Label(label='Text styles', xalign=0)
+        label.get_style_context().add_class('section')
+        parent.pack_start(label, False, False, 0)
+        parent.pack_start(self._make_preset_grid(126, 44), False, False, 0)
         self.preview = Gtk.DrawingArea();self.preview.set_size_request(300, 66)
         self.preview.connect('draw', self.draw_preview)
         parent.pack_start(self.preview, False, False, 0)
@@ -75,14 +124,113 @@ class TextStyleEditor:
         self.shadow_blur = self.number(details, 'Shadow softness', 0, 64, .5)
         expander = Gtk.Expander(label='Background and shadow adjustments');expander.add(details)
         parent.pack_start(expander, False, False, 0)
-        self.set_style(style)
-        self.loading = False
-        self.font.connect('font-set', self.changed)
-        for widget in (self.bold, self.italic):widget.connect('toggled', self.changed)
-        for widget in self.colors.values():widget.connect('color-set', self.changed)
-        for widget in (self.align, self.background_mode):widget.connect('changed', self.changed)
-        for widget in (self.outline, self.background_radius, self.background_padding,
-                       self.shadow_x, self.shadow_y, self.shadow_blur):widget.connect('value-changed', self.changed)
+
+    def _build_wide_base(self, parent):
+        columns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+        parent.pack_start(columns, True, True, 0)
+        self.left_col = column(12)
+        self.left_col.set_size_request(390, -1)
+        columns.pack_start(self.left_col, False, True, 0)
+
+        # Live preview stage
+        preview_card = _card('Live preview', spacing=8)
+        frame = Gtk.Box()
+        frame.get_style_context().add_class('style-preview-frame')
+        self.preview = Gtk.DrawingArea()
+        self.preview.set_size_request(364, 148)
+        self.preview.set_hexpand(True)
+        self.preview.connect('draw', self.draw_preview)
+        frame.pack_start(self.preview, True, True, 0)
+        preview_card.pack_start(frame, False, False, 0)
+        self.left_col.pack_start(preview_card, False, False, 0)
+
+        # Text styles 2x2 grid
+        presets_card = _card('Text styles', spacing=8)
+        presets_card.pack_start(self._make_preset_grid(162, 56), False, False, 0)
+        self.left_col.pack_start(presets_card, False, False, 0)
+
+        # Right scrollable controls column
+        right_scroll = Gtk.ScrolledWindow()
+        right_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        right_scroll.set_hexpand(True)
+        right_scroll.set_vexpand(True)
+        self.right_col = column(10)
+        self.right_col.set_margin_end(4)
+        right_scroll.add(self.right_col)
+        columns.pack_start(right_scroll, True, True, 0)
+
+        # Typography card
+        typo = _card(None, spacing=6)
+        typo_head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        typo_lbl = Gtk.Label(label='Typography', xalign=0)
+        typo_lbl.get_style_context().add_class('section')
+        typo_head.pack_start(typo_lbl, True, True, 0)
+        self.bold = Gtk.CheckButton(label='Bold')
+        self.italic = Gtk.CheckButton(label='Italic')
+        typo_head.pack_end(self.italic, False, False, 0)
+        typo_head.pack_end(self.bold, False, False, 0)
+        typo.pack_start(typo_head, False, False, 0)
+        font_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.font = Gtk.FontButton()
+        self.font.set_preview_text(bundled_fonts.MALAYALAM_SAMPLE)
+        self.font.set_hexpand(True)
+        font_row.pack_start(self.font, True, True, 0)
+        self.malayalam_font = Gtk.ComboBoxText()
+        self.malayalam_font.get_accessible().set_name('Malayalam Google Fonts')
+        self.malayalam_font.append('', 'Malayalam Google Fonts…')
+        for family, title in bundled_fonts.MALAYALAM_FONTS:
+            self.malayalam_font.append(family, title)
+        self.malayalam_font.set_active_id('')
+        self.malayalam_font.set_tooltip_text('Bundled for offline preview and export. Choose a family, then adjust size and Bold below.')
+        self.malayalam_font.connect('changed', self.choose_malayalam_font)
+        font_row.pack_start(self.malayalam_font, True, True, 0)
+        typo.pack_start(font_row, False, False, 0)
+        self.right_col.pack_start(typo, False, False, 0)
+
+        # Colors & outline card
+        colors_card = _card('Colors & outline', spacing=6)
+        color_grid = Gtk.Grid(column_spacing=16, row_spacing=6, column_homogeneous=True)
+        self.colors = {}
+        color_specs = (('color', 'Text color'), ('background', 'Background'),
+                       ('outline_color', 'Outline'), ('shadow_color', 'Shadow color'))
+        for idx, (key, title) in enumerate(color_specs):
+            picker = Gtk.ColorButton()
+            picker.set_use_alpha(True)
+            self.colors[key] = picker
+            color_grid.attach(_pair(title, picker), idx % 2, idx // 2, 1, 1)
+        colors_card.pack_start(color_grid, False, False, 0)
+        self.outline = _spin(0, 64, .5)
+        colors_card.pack_start(_pair('Outline thickness', self.outline), False, False, 0)
+        self.right_col.pack_start(colors_card, False, False, 0)
+
+        # Alignment control (placed in Placement card for CaptionStyleEditor or here for TextStyleEditor)
+        self.align = Gtk.ComboBoxText()
+        for value in ('left', 'center', 'right'):
+            self.align.append(value, value.capitalize())
+        self.alignment_row = _pair(self.horizontal_label, self.align)
+        self.right_col.pack_start(self.alignment_row, False, False, 0)
+
+        # Background & shadow card (expanded directly in wide dialog!)
+        self.bg_shadow_card = _card('Background & shadow', spacing=6)
+        self.background_mode = Gtk.ComboBoxText()
+        self.background_mode.append('box', 'Full text box')
+        self.background_mode.append('text', 'Follow each line')
+        self.bg_shadow_card.pack_start(_pair('Background shape', self.background_mode), False, False, 0)
+        bg_grid = Gtk.Grid(column_spacing=16, row_spacing=6, column_homogeneous=True)
+        self.background_radius = _spin(0, 256, 1)
+        self.background_padding = _spin(0, 128, 1)
+        bg_grid.attach(_pair('Roundness', self.background_radius), 0, 0, 1, 1)
+        bg_grid.attach(_pair('Padding', self.background_padding), 1, 0, 1, 1)
+        self.bg_shadow_card.pack_start(bg_grid, False, False, 0)
+        shadow_grid = Gtk.Grid(column_spacing=12, row_spacing=6, column_homogeneous=True)
+        self.shadow_x = _spin(-256, 256, .5, width_chars=3)
+        self.shadow_y = _spin(-256, 256, .5, width_chars=3)
+        self.shadow_blur = _spin(0, 64, .5, width_chars=3)
+        shadow_grid.attach(_pair('Shadow X', self.shadow_x), 0, 0, 1, 1)
+        shadow_grid.attach(_pair('Shadow Y', self.shadow_y), 1, 0, 1, 1)
+        shadow_grid.attach(_pair('Softness', self.shadow_blur), 2, 0, 1, 1)
+        self.bg_shadow_card.pack_start(shadow_grid, False, False, 0)
+        self.right_col.pack_start(self.bg_shadow_card, False, False, 0)
 
     @staticmethod
     def row(parent, title, widget):
@@ -156,11 +304,12 @@ class TextStyleEditor:
         cr.move_to(0,height);cr.line_to(width*.35,0);cr.line_to(width*.7,height);cr.fill()
         # Fixed preview font size keeps font-picker changes legible in this small
         # sample; effect widths are scaled by the same factor as the real glyphs.
-        scale = 22/max(1,style.get('font_size',48))
+        preview_size = 30 if (self.wide and widget is self.preview) else 22
+        scale = preview_size/max(1,style.get('font_size',48))
         for key in ('outline_width','shadow_x','shadow_y','shadow_blur',
                     'background_radius','background_padding','highlight_radius','highlight_padding'):
             style[key] = style.get(key,0)*scale
-        style.update(kind='text',text=text,font_size=22,x=.5,y=.5,width=.96,height=.92,
+        style.update(kind='text',text=text,font_size=preview_size,x=.5,y=.5,width=.94,height=.90,
                      rotation=0,opacity=1)
         if style.get('word_highlight'):
             step = getattr(self, 'sample_step', 0) if widget is self.preview else 1
@@ -193,47 +342,96 @@ class CaptionStyleEditor(TextStyleEditor):
             return caption_styles.spoken_word(style)
         return dict(text_styles.apply_preset(style, preset), word_highlight=False)
 
-    def __init__(self, parent, style, preferences):
+    def __init__(self, parent, style, preferences, wide=False):
         self.preferences = preferences
         self.sample_step = 0
-        super().__init__(parent, style)
-        controls = column()
-        parent.pack_start(controls, False, False, 0)
-        parent.reorder_child(controls, 3)
-        parent.remove(self.alignment_row)
-        controls.pack_start(self.alignment_row, False, False, 0)
+        super().__init__(parent, style, wide=wide)
         self.vertical = Gtk.ComboBoxText()
         for value in ('top', 'middle', 'bottom'):
             self.vertical.append(value, value.capitalize())
-        self.row(controls, 'Vertical alignment', self.vertical)
         self.vertical.connect('changed', self.changed)
         self.word_highlight = Gtk.CheckButton(label='Highlight the spoken word')
-        controls.pack_start(self.word_highlight, False, False, 0)
         self.word_highlight.connect('toggled', self.changed)
         hint = Gtk.Label(label='Generated captions follow speech timestamps. Imported, older or edited captions use evenly spaced timing until regenerated.', xalign=0)
-        hint.set_line_wrap(True);hint.set_max_width_chars(42)
-        controls.pack_start(hint, False, False, 0)
-        for key, title in (('highlight_color', 'Active word background'), ('active_color', 'Active word text')):
-            picker = Gtk.ColorButton();picker.set_use_alpha(True);self.colors[key] = picker
-            self.row(controls, title, picker);picker.connect('color-set', self.changed)
-        self.highlight_radius = self.number(controls, 'Highlight roundness', 0, 256, 1)
-        self.highlight_padding = self.number(controls, 'Highlight padding', 0, 128, 1)
-        for widget in (self.highlight_radius, self.highlight_padding):widget.connect('value-changed', self.changed)
+        hint.set_line_wrap(True)
+        hint.get_style_context().add_class('dim-label')
+        hint.get_style_context().add_class('small')
+        for key in ('highlight_color', 'active_color'):
+            picker = Gtk.ColorButton()
+            picker.set_use_alpha(True)
+            self.colors[key] = picker
+            picker.connect('color-set', self.changed)
         self.preview_timer = 0
         self.preview.connect('map', self.start_sample)
         self.preview.connect('unmap', self.stop_sample)
         self.saved = Gtk.ComboBoxText()
         self.saved.get_accessible().set_name('Saved caption presets')
-        self.row(controls, 'Saved presets', self.saved)
         load = Gtk.Button(label='Load preset');load.connect('clicked', self.load_preset)
-        controls.pack_start(load, False, False, 0)
         self.preset_name = Gtk.Entry();self.preset_name.set_placeholder_text('Preset name');self.preset_name.set_max_length(80)
-        controls.pack_start(self.preset_name, False, False, 0)
         save = Gtk.Button(label='Save as preset');save.connect('clicked', self.save_preset)
-        controls.pack_start(save, False, False, 0)
         self.preset_message = Gtk.Label(label='Presets include style and placement, and are available in every project. Saving the same name updates it.', xalign=0)
-        self.preset_message.set_line_wrap(True);self.preset_message.set_max_width_chars(42)
-        controls.pack_start(self.preset_message, False, False, 0)
+        self.preset_message.set_line_wrap(True)
+        self.preset_message.get_style_context().add_class('dim-label')
+        self.preset_message.get_style_context().add_class('small')
+        if self.wide:
+            # Move horizontal alignment into the Placement & highlight card in the right column.
+            self.right_col.remove(self.alignment_row)
+            self.alignment_row.remove(self.align)
+            placement = _card('Placement & spoken-word highlight', spacing=6)
+            align_grid = Gtk.Grid(column_spacing=16, row_spacing=6, column_homogeneous=True)
+            align_grid.attach(_pair('Horizontal', self.align), 0, 0, 1, 1)
+            align_grid.attach(_pair('Vertical', self.vertical), 1, 0, 1, 1)
+            placement.pack_start(align_grid, False, False, 0)
+            placement.pack_start(self.word_highlight, False, False, 0)
+            hint.set_max_width_chars(56)
+            placement.pack_start(hint, False, False, 0)
+            hl_grid = Gtk.Grid(column_spacing=16, row_spacing=6, column_homogeneous=True)
+            hl_grid.attach(_pair('Active word bg', self.colors['highlight_color']), 0, 0, 1, 1)
+            hl_grid.attach(_pair('Active word text', self.colors['active_color']), 1, 0, 1, 1)
+            self.highlight_radius = _spin(0, 256, 1)
+            self.highlight_padding = _spin(0, 128, 1)
+            hl_grid.attach(_pair('Highlight roundness', self.highlight_radius), 0, 1, 1, 1)
+            hl_grid.attach(_pair('Highlight padding', self.highlight_padding), 1, 1, 1, 1)
+            placement.pack_start(hl_grid, False, False, 0)
+            self.right_col.pack_start(placement, False, False, 0)
+            self.right_col.reorder_child(placement, 2)
+
+            # Place Saved presets cleanly in the left column right below Text styles.
+            presets_box = _card('Saved presets', spacing=8)
+            load_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            self.saved.set_hexpand(True)
+            load_row.pack_start(self.saved, True, True, 0)
+            load_row.pack_end(load, False, False, 0)
+            presets_box.pack_start(load_row, False, False, 0)
+            save_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            self.preset_name.set_hexpand(True)
+            save_row.pack_start(self.preset_name, True, True, 0)
+            save_row.pack_end(save, False, False, 0)
+            presets_box.pack_start(save_row, False, False, 0)
+            self.preset_message.set_max_width_chars(46)
+            presets_box.pack_start(self.preset_message, False, False, 0)
+            self.left_col.pack_start(presets_box, False, False, 0)
+        else:
+            controls = column()
+            parent.pack_start(controls, False, False, 0)
+            parent.reorder_child(controls, 3)
+            parent.remove(self.alignment_row)
+            controls.pack_start(self.alignment_row, False, False, 0)
+            self.row(controls, 'Vertical alignment', self.vertical)
+            controls.pack_start(self.word_highlight, False, False, 0)
+            hint.set_max_width_chars(42)
+            controls.pack_start(hint, False, False, 0)
+            self.row(controls, 'Active word background', self.colors['highlight_color'])
+            self.row(controls, 'Active word text', self.colors['active_color'])
+            self.highlight_radius = self.number(controls, 'Highlight roundness', 0, 256, 1)
+            self.highlight_padding = self.number(controls, 'Highlight padding', 0, 128, 1)
+            self.row(controls, 'Saved presets', self.saved)
+            controls.pack_start(load, False, False, 0)
+            controls.pack_start(self.preset_name, False, False, 0)
+            controls.pack_start(save, False, False, 0)
+            self.preset_message.set_max_width_chars(42)
+            controls.pack_start(self.preset_message, False, False, 0)
+        for widget in (self.highlight_radius, self.highlight_padding):widget.connect('value-changed', self.changed)
         self.refresh_presets()
         self.set_style(style)
 

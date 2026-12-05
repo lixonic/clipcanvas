@@ -22,86 +22,185 @@ def caption(text):
     widget=Gtk.Label(label=text,xalign=0);widget.set_line_wrap(True);widget.set_max_width_chars(27);return widget
 
 
+def empty_placeholder(icon_name, message):
+    holder=row_box(True,6)
+    holder.get_style_context().add_class('empty-state')
+    holder.set_valign(Gtk.Align.CENTER);holder.set_halign(Gtk.Align.CENTER)
+    holder.pack_start(ui_theme.icon(icon_name,Gtk.IconSize.LARGE_TOOLBAR),False,False,0)
+    lbl=Gtk.Label(label=message,xalign=.5)
+    lbl.set_justify(Gtk.Justification.CENTER);lbl.set_line_wrap(True);lbl.set_max_width_chars(46)
+    holder.pack_start(lbl,False,False,0)
+    holder.show_all()
+    return holder
+
+
 class LayerTools:
     def __init__(self,owner):
-        self.owner=owner;self.assets={};self.drag=None;self.controls={}
+        self.owner=owner;self.assets={};self.drag=None;self.controls={};self._portrait=False
         self.layers_panel=self.make_layers_panel();self.captions_panel=self.make_captions_panel()
 
     def make_layers_panel(self):
-        panel=row_box();panel.set_border_width(12)
-        add=action('Add text',self.add_text);add.get_style_context().add_class('suggested-action');panel.pack_start(add,False,False,0)
-        imports=row_box(False);imports.pack_start(action('Image / logo',lambda:self.import_visual('image')),True,True,0)
-        imports.pack_start(action('Overlay video',lambda:self.import_visual('video')),True,True,0);panel.pack_start(imports,False,False,0)
-        hint=caption('Drag a layer on the canvas to position it. Drag its timeline edges to set when it appears.')
-        hint.get_style_context().add_class('dim-label');panel.pack_start(hint,False,False,0)
-        self.overlay_controls=row_box()
+        panel=row_box(True,0)
+        self.layers_toolbar=row_box(True,8)
+        self.layers_toolbar.get_style_context().add_class('media-toolbar')
+        self.layers_actions=row_box(True,6)
+        self.add_text_button=ui_theme.icon_button('insert-text-symbolic',self.add_text,'Add a text title layer',label='Add text',style='suggested-action')
+        self.layers_actions.pack_start(self.add_text_button,False,False,0)
+        self.layers_media_group=row_box(False,6)
+        self.add_image_layer_button=ui_theme.icon_button('image-x-generic-symbolic',lambda:self.import_visual('image'),'Add an image or logo layer',label='Image / logo')
+        self.add_video_layer_button=ui_theme.icon_button('video-x-generic-symbolic',lambda:self.import_visual('video'),'Add an overlay video layer',label='Overlay video')
+        self.layers_media_group.pack_start(self.add_image_layer_button,True,True,0)
+        self.layers_media_group.pack_start(self.add_video_layer_button,True,True,0)
+        self.layers_actions.pack_start(self.layers_media_group,False,False,0)
+        self.layers_toolbar.pack_start(self.layers_actions,False,False,0)
+        self.layers_hint=caption('Drag a layer on the canvas to position it. Drag its timeline edges to set when it appears.')
+        self.layers_hint.get_style_context().add_class('dim-label')
+        self.layers_toolbar.pack_start(self.layers_hint,False,False,0)
+        panel.pack_start(self.layers_toolbar,False,False,0)
+        self.overlay_controls=row_box(True,6)
+        self.overlay_controls.get_style_context().add_class('layer-selection-bar')
         self.overlay_controls.set_no_show_all(True)
-        self.overlay_controls.pack_start(caption('Selected layer opacity'),False,False,0)
+        self.overlay_opacity_label=Gtk.Label(label='Selected layer opacity',xalign=0)
+        self.overlay_controls.pack_start(self.overlay_opacity_label,False,False,0)
         self.opacity=Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL,0,100,1)
         self.opacity.set_digits(0);self.opacity.set_value_pos(Gtk.PositionType.RIGHT)
+        self.opacity.set_size_request(140,-1)
         self.opacity.connect('format-value',lambda _,value:f'{value:.0f}%')
         self.opacity.get_accessible().set_name('Selected layer opacity')
         self.opacity_dragging=False;self.opacity_checkpointed=False;self.syncing_opacity=False
         self.opacity.connect('button-press-event',self.opacity_begin)
         self.opacity.connect('button-release-event',self.opacity_end)
         self.opacity.connect('value-changed',self.opacity_changed)
-        self.overlay_controls.pack_start(self.opacity,False,False,0)
-        quick=row_box(False)
+        self.overlay_controls.pack_start(self.opacity,True,True,0)
+        self.overlay_quick=row_box(False,6)
         self.full_video_button=action('Fit to full video',self.overlay_full_video)
         self.full_video_button.set_tooltip_text('Show the selected layer from the beginning to the end of the video')
-        quick.pack_start(self.full_video_button,True,True,0)
-        quick.pack_start(action('Size / position',lambda:self.owner.open_properties('Picture')),True,True,0)
-        self.overlay_controls.pack_start(quick,False,False,0)
+        self.overlay_quick.pack_start(self.full_video_button,True,True,0)
+        self.size_position_button=action('Size / position',lambda:self.owner.open_properties('Picture'))
+        self.overlay_quick.pack_start(self.size_position_button,True,True,0)
+        self.overlay_controls.pack_start(self.overlay_quick,False,False,0)
         panel.pack_start(self.overlay_controls,False,False,0)
         self.layers_list=Gtk.ListBox();self.layers_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.layers_list.get_style_context().add_class('panel-list')
+        self.layers_list.set_placeholder(empty_placeholder('insert-text-symbolic','No layers yet — add text, a logo, or an overlay video above.'))
         scroll=Gtk.ScrolledWindow();scroll.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC);scroll.add(self.layers_list)
         panel.pack_start(scroll,True,True,0);return panel
 
     def make_captions_panel(self):
-        panel=row_box();panel.set_border_width(12)
+        panel=row_box(True,0)
+        self.captions_toolbar=row_box(True,6)
+        self.captions_toolbar.get_style_context().add_class('media-toolbar')
+        self.caption_gen_row=row_box(True,6)
         self.caption_language=Gtk.ComboBoxText()
+        self.caption_language.set_popup_fixed_width(False)
         self.caption_model_hint=caption('')
         self.caption_language.get_accessible().set_name('Caption language')
         self.caption_language.set_tooltip_text('Language spoken in the video. Malayalam creates Malayalam text, ready to edit or export as SRT.')
         self.sync_caption_language()
         self.caption_language_handler=self.caption_language.connect('changed',self.caption_language_changed)
-        panel.pack_start(self.caption_language,False,False,0)
-        self.caption_model_hint.get_style_context().add_class('dim-label')
-        panel.pack_start(self.caption_model_hint,False,False,0)
-        generation=row_box(False,4)
-        self.generate_button=action('Generate captions',self.generate);self.generate_button.get_style_context().add_class('suggested-action')
-        self.generate_button.set_tooltip_text('Generate editable captions with the selected language and speech model.')
-        generation.pack_start(self.generate_button,True,True,0)
+        self.caption_gen_row.pack_start(self.caption_language,False,False,0)
+        self.caption_gen_actions=row_box(False,4)
+        self.generate_button=ui_theme.icon_button('audio-input-microphone-symbolic',self.generate,'Generate editable captions with the selected language and speech model.',label='Generate captions',style='suggested-action')
+        self.caption_gen_actions.pack_start(self.generate_button,True,True,0)
         self.caption_settings_button=ui_theme.icon_button('preferences-system-symbolic',self.configure_generation,'Caption settings',style='quiet')
-        generation.pack_start(self.caption_settings_button,False,False,0);panel.pack_start(generation,False,False,0)
-        imports=row_box(False);imports.pack_start(action('Import SRT',self.import_srt),True,True,0);imports.pack_start(action('Export SRT',self.export_srt),True,True,0)
-        panel.pack_start(imports,False,False,0)
-        editing=row_box(False);editing.pack_start(action('Add caption',self.add_caption),True,True,0);editing.pack_start(action('Caption style',self.edit_caption_style),True,True,0)
-        panel.pack_start(editing,False,False,0)
-        hint=caption('Select a caption to correct its words or timing. Speech recognition runs on your computer.')
-        hint.get_style_context().add_class('dim-label');panel.pack_start(hint,False,False,0)
+        self.caption_gen_actions.pack_start(self.caption_settings_button,False,False,0)
+        self.caption_gen_row.pack_start(self.caption_gen_actions,False,False,0)
+        self.caption_model_hint.get_style_context().add_class('dim-label')
+        self.caption_model_hint.get_style_context().add_class('small')
+        self.caption_gen_row.pack_start(self.caption_model_hint,True,True,0)
+        self.captions_toolbar.pack_start(self.caption_gen_row,False,False,0)
+        self.caption_tools_row=row_box(True,6)
+        self.caption_edit_group=row_box(False,6)
+        self.add_caption_button=ui_theme.icon_button('list-add-symbolic',self.add_caption,'Add a caption at the playhead',label='Add caption')
+        self.caption_style_button=ui_theme.icon_button('applications-graphics-symbolic',self.edit_caption_style,'Customize caption font, colors, placement and spoken-word highlight',label='Caption style')
+        self.caption_edit_group.pack_start(self.add_caption_button,True,True,0)
+        self.caption_edit_group.pack_start(self.caption_style_button,True,True,0)
+        self.caption_tools_row.pack_start(self.caption_edit_group,False,False,0)
+        self.caption_srt_group=row_box(False,6)
+        self.import_srt_button=ui_theme.icon_button('document-open-symbolic',self.import_srt,'Import captions from an SRT file',label='Import SRT')
+        self.export_srt_button=ui_theme.icon_button('document-save-symbolic',self.export_srt,'Export captions as an SRT subtitle file',label='Export SRT')
+        self.caption_srt_group.pack_start(self.import_srt_button,True,True,0)
+        self.caption_srt_group.pack_start(self.export_srt_button,True,True,0)
+        self.caption_tools_row.pack_end(self.caption_srt_group,False,False,0)
+        self.captions_toolbar.pack_start(self.caption_tools_row,False,False,0)
+        self.captions_hint=caption('Select a caption to correct its words or timing. Speech recognition runs on your computer.')
+        self.captions_hint.get_style_context().add_class('dim-label')
+        self.captions_toolbar.pack_start(self.captions_hint,False,False,0)
+        panel.pack_start(self.captions_toolbar,False,False,0)
         self.captions_list=Gtk.ListBox();self.captions_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.captions_list.get_style_context().add_class('panel-list')
+        self.captions_list.set_placeholder(empty_placeholder('audio-input-microphone-symbolic','No captions yet — generate captions, add one manually, or import SRT.'))
         scroll=Gtk.ScrolledWindow();scroll.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC);scroll.add(self.captions_list)
         panel.pack_start(scroll,True,True,0);return panel
 
+    def set_workspace_mode(self,portrait):
+        self._portrait=bool(portrait)
+        # Layers toolbar
+        self.layers_actions.set_orientation(Gtk.Orientation.HORIZONTAL if portrait else Gtk.Orientation.VERTICAL)
+        for btn in (self.add_image_layer_button,self.add_video_layer_button):
+            self.layers_media_group.set_child_packing(btn,not portrait,not portrait,0,Gtk.PackType.START)
+        self.layers_hint.set_visible(not portrait)
+        self.overlay_controls.set_orientation(Gtk.Orientation.HORIZONTAL if portrait else Gtk.Orientation.VERTICAL)
+        self.overlay_opacity_label.set_text('Opacity' if portrait else 'Selected layer opacity')
+        for btn in (self.full_video_button,self.size_position_button):
+            self.overlay_quick.set_child_packing(btn,not portrait,not portrait,0,Gtk.PackType.START)
+        # Captions toolbar
+        self.caption_gen_row.set_orientation(Gtk.Orientation.HORIZONTAL if portrait else Gtk.Orientation.VERTICAL)
+        self.caption_gen_actions.set_child_packing(self.generate_button,not portrait,not portrait,0,Gtk.PackType.START)
+        if portrait:
+            self.caption_model_hint.set_line_wrap(False)
+            self.caption_model_hint.set_ellipsize(Pango.EllipsizeMode.END)
+            self.caption_model_hint.set_xalign(1)
+            self.caption_model_hint.set_max_width_chars(38)
+        else:
+            self.caption_model_hint.set_ellipsize(Pango.EllipsizeMode.NONE)
+            self.caption_model_hint.set_line_wrap(True)
+            self.caption_model_hint.set_xalign(0)
+            self.caption_model_hint.set_max_width_chars(27)
+        self.caption_tools_row.set_orientation(Gtk.Orientation.HORIZONTAL if portrait else Gtk.Orientation.VERTICAL)
+        for group,btns in ((self.caption_edit_group,(self.add_caption_button,self.caption_style_button)),
+                           (self.caption_srt_group,(self.import_srt_button,self.export_srt_button))):
+            for btn in btns:
+                group.set_child_packing(btn,not portrait,not portrait,0,Gtk.PackType.START)
+        self.captions_hint.set_visible(not portrait)
+        self.refresh()
+
     def refresh(self):
+        portrait=self._portrait
         for kind,listing in [('layers',self.layers_list),('captions',self.captions_list)]:
             for child in listing.get_children():listing.remove(child)
             for index,item in enumerate(self.owner.project.get(kind,[])):
-                content=row_box();content.set_border_width(7)
                 text=item.get('text') or Path(item.get('path','')).name
-                name=Gtk.Label(label=text.replace('\n',' '),xalign=0);name.set_ellipsize(Pango.EllipsizeMode.END);name.set_max_width_chars(24)
-                content.pack_start(name,False,False,0)
-                time=Gtk.Label(label=f'{item["start"]:.2f} – {item["end"]:.2f} s',xalign=0);time.get_style_context().add_class('dim-label');content.pack_start(time,False,False,0)
-                widget=Gtk.Button();widget.add(content);widget.set_tooltip_text(text)
+                time_lbl=Gtk.Label(label=f'{item["start"]:.2f} – {item["end"]:.2f} s',xalign=0)
+                time_lbl.get_style_context().add_class('time-pill')
+                name=Gtk.Label(label=text.replace('\n',' '),xalign=0)
+                name.set_ellipsize(Pango.EllipsizeMode.END)
+                name.set_max_width_chars(64 if portrait else 24)
+                if portrait:
+                    content=row_box(False,8)
+                    if kind=='layers':
+                        badge=Gtk.Label(label={'text':'Text','image':'Image','video':'Video'}.get(item.get('kind','text'),'Layer'))
+                        badge.get_style_context().add_class('kind-badge')
+                        content.pack_start(badge,False,False,0)
+                    else:
+                        content.pack_start(time_lbl,False,False,0)
+                    content.pack_start(name,True,True,0)
+                    if kind=='layers':
+                        content.pack_end(time_lbl,False,False,0)
+                else:
+                    content=row_box(True,3)
+                    content.pack_start(name,False,False,0)
+                    content.pack_start(time_lbl,False,False,0)
+                widget=Gtk.Button();widget.get_style_context().add_class('panel-row-card')
+                widget.add(content);widget.set_tooltip_text(text)
                 widget.connect('clicked',lambda _,k=kind,i=index:self.select(k,i,edit=True))
                 if kind=='captions':
                     # Keep space for the hover action so words do not jump.
-                    content.set_margin_end(36)
+                    content.set_margin_end(32)
                     row=Gtk.ListBoxRow();row.get_style_context().add_class('caption-row')
                     remove=ui_theme.icon_button('edit-delete-symbolic',lambda key=item['id']:self.remove_caption(key),'Delete this caption',style='quiet')
                     remove.get_style_context().add_class('caption-delete')
-                    remove.set_halign(Gtk.Align.END);remove.set_valign(Gtk.Align.CENTER);remove.set_margin_end(7)
+                    remove.set_halign(Gtk.Align.END);remove.set_valign(Gtk.Align.CENTER);remove.set_margin_end(6)
                     remove.get_accessible().set_name('Delete caption: '+text.replace('\n',' '))
                     overlay=Gtk.Overlay();overlay.add(widget);overlay.add_overlay(remove);row.add(overlay)
                     row.caption_id=item['id'];row.edit_button=widget;row.remove_button=remove
@@ -109,6 +208,8 @@ class LayerTools:
                 else:listing.add(widget)
             listing.show_all()
         self.update_overlay_controls()
+        if hasattr(self.owner,'update_library_summary'):
+            self.owner.update_library_summary()
 
     def remove_caption(self,caption_id):
         w=self.owner
@@ -290,10 +391,10 @@ class LayerTools:
         spin=Gtk.SpinButton.new_with_range(low,high,step);spin.set_digits(2 if step<1 else 0);spin.set_width_chars(5);spin.set_value(value)
         line.pack_end(spin,False,False,0);parent.pack_start(line,False,False,0);self.owner.fields[key]=(spin,mult);return spin
 
-    def style_controls(self,parent,style,is_caption=False):
+    def style_controls(self,parent,style,is_caption=False,wide=False):
         from .text_style_ui import TextStyleEditor, CaptionStyleEditor
-        self.style_editor=(CaptionStyleEditor(parent,style,self.owner.preferences) if is_caption
-                           else TextStyleEditor(parent,style))
+        self.style_editor=(CaptionStyleEditor(parent,style,self.owner.preferences,wide=wide) if is_caption
+                           else TextStyleEditor(parent,style,wide=wide))
         # Keep these aliases for the existing editor controls and native checks.
         for key in ('font','bold','italic','colors','outline','align'):
             setattr(self,key,getattr(self.style_editor,key))
@@ -333,12 +434,21 @@ class LayerTools:
         w=self.owner
         if w.busy:return
         saved_fields=w.fields;dialog=Gtk.Dialog(title='Caption appearance',transient_for=w,modal=True)
+        dialog.get_style_context().add_class('clipcanvas')
+        dialog.set_resizable(True)
+        win_w, win_h = w.get_allocated_width(), w.get_allocated_height()
+        dialog.set_default_size(
+            min(1040, max(920, win_w - 60)) if win_w > 400 else 1020,
+            min(780, max(640, win_h - 40)) if win_h > 400 else 760,
+        )
         dialog.add_buttons('Cancel',Gtk.ResponseType.CANCEL,'Apply',Gtk.ResponseType.OK)
-        content=dialog.get_content_area();content.set_border_width(16);content.set_spacing(8)
-        scroll=Gtk.ScrolledWindow();scroll.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC)
-        scroll.set_max_content_height(460);scroll.set_propagate_natural_height(True)
-        content.pack_start(scroll,True,True,0);body=row_box();body.set_border_width(6);scroll.add(body)
-        style=copy.deepcopy(w.project['caption_style']);editor=self.style_controls(body,style,is_caption=True)
+        apply_btn=dialog.get_widget_for_response(Gtk.ResponseType.OK)
+        if apply_btn is not None:
+            apply_btn.get_style_context().add_class('suggested-action')
+        content=dialog.get_content_area();content.set_border_width(16);content.set_spacing(12)
+        body=row_box(True,0)
+        content.pack_start(body,True,True,0)
+        style=copy.deepcopy(w.project['caption_style']);editor=self.style_controls(body,style,is_caption=True,wide=True)
         if w.project.get('captions'):editor.set_sample(w.project['captions'][0]['text'])
         dialog.show_all();response=dialog.run()
         if response==Gtk.ResponseType.OK:
