@@ -1,11 +1,24 @@
 """Effects are portable project data and must never rewrite source media."""
 import copy
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
 
 from clipcanvas import model,storage
+
+
+def _canon_path(path):
+    return os.path.normcase(str(Path(path).resolve()))
+
+
+def _canon_project(project):
+    data = copy.deepcopy(project)
+    for item in model.media_items(data):
+        if isinstance(item.get('path'), str) and item['path']:
+            item['path'] = _canon_path(item['path'])
+    return data
 
 
 class EffectsProjectTests(unittest.TestCase):
@@ -20,11 +33,11 @@ class EffectsProjectTests(unittest.TestCase):
             p['layers']=[layer];p['captions']=[model.new_caption('Edit these words',1,3)]
             p['captions'][0]['animation']['text_effect']='snake'
             before=copy.deepcopy(p);saved=root/'story.clipcanvas';model.save_project(p,saved)
-            self.assertEqual(model.load_project(saved),p);self.assertEqual(p,before)
-            data=json.loads(saved.read_text());self.assertEqual(data['layers'][0]['sound_effect']['path'],'accent.wav')
+            self.assertEqual(_canon_project(model.load_project(saved)),_canon_project(p));self.assertEqual(p,before)
+            data=json.loads(saved.read_text(encoding='utf-8'));self.assertEqual(data['layers'][0]['sound_effect']['path'],'accent.wav')
             with self.assertRaisesRegex(ValueError,'original media'):model.save_project(p,sound)
             recovery=storage.Recovery(root/'recovery');recovery.write(p,saved)
-            restored,original=recovery.read(recovery.path);self.assertEqual(restored,p);self.assertEqual(original,str(saved))
+            restored,original=recovery.read(recovery.path);self.assertEqual(_canon_project(restored),_canon_project(p));self.assertEqual(_canon_path(original),_canon_path(saved))
             portable=storage.collect_project(p,root/'portable');sound.unlink();loaded=model.load_project(portable)
             self.assertTrue(model.validate_project(loaded));self.assertEqual(Path(loaded['layers'][0]['sound_effect']['path']).read_bytes(),b'local sound fixture')
             old=copy.deepcopy(before);old['version']=6
@@ -32,7 +45,7 @@ class EffectsProjectTests(unittest.TestCase):
                 clip.pop('transition_direction');clip.pop('transition_colour');clip['transition']='fade'
             for item in old['layers']+old['captions']:
                 item.pop('animation');item.pop('sound_effect');item.pop('match_id',None)
-            old['caption_style'].pop('animation');saved.write_text(json.dumps(old))
+            old['caption_style'].pop('animation');saved.write_text(json.dumps(old), encoding='utf-8')
             migrated=model.load_project(saved);self.assertEqual(migrated['version'],model.PROJECT_VERSION)
             self.assertEqual(migrated['layers'][0]['animation'],model.animation_defaults())
             self.assertEqual(migrated['layers'][0]['sound_effect']['preset'],'none')

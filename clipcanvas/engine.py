@@ -113,6 +113,16 @@ def filter_complex_script_args(graph_path):
     return [_filter_complex_file_flag(binary), str(graph_path)]
 
 
+def ffmpeg_concat_path(path):
+    """Return a concat-script path FFmpeg can use to find sibling files.
+
+    The concat demuxer takes the script's directory as the base for relative
+    ``file`` lines. Windows builds split that directory on ``/`` only, so a
+    ``C:\\...\\captions.ffconcat`` argument drops the PNGs written beside it.
+    """
+    return Path(path).as_posix()
+
+
 def _fraction(value):
     try:
         top, bottom = str(value).split("/")
@@ -667,7 +677,7 @@ def _animated_visual(project, item, number, args, filters, width, height, fps, l
                 path = _word_stream(project, plain, scratch, width, height, prefix, soft, cancel,
                                     window_start=eff_start if stream_start is not None else None,
                                     window_end=eff_end if stream_end is not None else None)
-                args += ['-threads', '1', '-f', 'concat', '-safe', '0', '-i', str(path)]
+                args += ['-threads', '1', '-f', 'concat', '-safe', '0', '-i', ffmpeg_concat_path(path)]
                 preparation = f'fps={_fmt(fps)},trim=duration={_fmt(eff_length)}'
             else:
                 path = Path(scratch)/f'{prefix}.png'
@@ -923,7 +933,7 @@ def _visual_graph(project, args, filters, video, width, height, fps, total, scra
                     break
                 sequence, _, _ = stream
                 index = args.count('-i')
-                args += ['-threads', '1', '-f', 'concat', '-safe', '0', '-i', str(sequence)]
+                args += ['-threads', '1', '-f', 'concat', '-safe', '0', '-i', ffmpeg_concat_path(sequence)]
                 source = f'captionbase{lane_number}'+('soft' if soft else '')
                 filters.append(f'[{index}:v]fps={_fmt(fps)},format=rgba,settb=AVTB,setpts=PTS-STARTPTS{anim_pts_shift}[{source}]')
                 inputs.append(source)
@@ -946,7 +956,7 @@ def _visual_graph(project, args, filters, video, width, height, fps, total, scra
         raise RenderError(f'Could not draw captions: {error}') from error
     if captions:
         sequence, x, y = captions
-        args += ['-threads', '1', '-f', 'concat', '-safe', '0', '-i', str(sequence)]
+        args += ['-threads', '1', '-f', 'concat', '-safe', '0', '-i', ffmpeg_concat_path(sequence)]
         filters.append(f'[{next_input}:v]format=rgba,settb=AVTB,setpts=PTS-STARTPTS{pts_shift}[captionpicture]')
         filters.append(f'[{video}][captionpicture]overlay=x={x}:y={y}:eof_action=pass:repeatlast=0:format=auto[captioned]')
         video = 'captioned'

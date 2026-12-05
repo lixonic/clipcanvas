@@ -1,11 +1,25 @@
 """Timeline edits and moving/recovering projects must preserve source timing."""
 import copy
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
 
 from clipcanvas import model, storage
+
+
+def _canon_path(path):
+    """Same file, whether Windows spelled it with an 8.3 name or a junction."""
+    return os.path.normcase(str(Path(path).resolve()))
+
+
+def _canon_project(project):
+    data = copy.deepcopy(project)
+    for item in model.media_items(data):
+        if isinstance(item.get("path"), str) and item["path"]:
+            item["path"] = _canon_path(item["path"])
+    return data
 
 
 class ProjectEditingTests(unittest.TestCase):
@@ -79,7 +93,7 @@ class ProjectEditingTests(unittest.TestCase):
         self.project['clips'] += [model.new_clip(other, {'duration': 3}), copy.deepcopy(self.project['clips'][0])]
         portable = self.root / 'portable'
         saved = storage.collect_project(self.project, portable)
-        serialized = json.loads(Path(saved).read_text())
+        serialized = json.loads(Path(saved).read_text(encoding="utf-8"))
         self.assertTrue(all(not Path(c['path']).is_absolute() for c in serialized['clips']))
         self.assertEqual(len(list((portable/'Media').iterdir())), 2)
         with self.assertRaises(ValueError):storage.collect_project(self.project, portable)
@@ -98,16 +112,17 @@ class ProjectEditingTests(unittest.TestCase):
         recovery = storage.Recovery(self.root/'state')
         recovery.write(changed, saved)
         new_session = storage.Recovery(self.root/'state')
-        self.assertEqual(new_session.available(), [recovery.path])
+        self.assertEqual([_canon_path(path) for path in new_session.available()], [_canon_path(recovery.path)])
         self.assertEqual(recovery.path.suffix, ".clip")
         legacy = recovery.path.with_suffix(".clipcanvas")
         legacy.write_bytes(recovery.path.read_bytes())
-        self.assertCountEqual(new_session.available(), [recovery.path, legacy])
+        self.assertCountEqual([_canon_path(path) for path in new_session.available()],
+                              [_canon_path(recovery.path), _canon_path(legacy)])
         recovered, original = new_session.read(legacy)
         legacy.unlink()
-        self.assertEqual(recovered, changed)
-        self.assertEqual(original, str(saved))
-        self.assertEqual(model.load_project(saved), self.project)
+        self.assertEqual(_canon_project(recovered), _canon_project(changed))
+        self.assertEqual(_canon_path(original), _canon_path(saved))
+        self.assertEqual(_canon_project(model.load_project(saved)), _canon_project(self.project))
         recovery.clear();self.assertEqual(new_session.available(), [])
 
     def test_legacy_migration_and_invalid_speed(self):

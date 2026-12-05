@@ -24,6 +24,8 @@ jobs:
     env:
       PYTHONUNBUFFERED: "1"
       PYTHONDONTWRITEBYTECODE: "1"
+      # MinGW Python otherwise uses the ANSI code page and cannot read Malayalam project JSON.
+      PYTHONUTF8: "1"
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

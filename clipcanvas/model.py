@@ -502,8 +502,15 @@ def save_project(project, path):
     data.pop("_project_path", None)
     for item in media_items(data):
         try:
-            item["path"] = Path(os.path.relpath(item["path"], target.parent)).as_posix()
-        except ValueError:  # Different Windows drives cannot use relative paths.
+            source = Path(item["path"])
+            parent = target.parent
+            # 8.3 short names and temp junctions (RUNNER~1 vs runneradmin) make
+            # relpath walk out of the project folder and never resolve back.
+            if os.name == "nt":
+                source = source.resolve()
+                parent = parent.resolve()
+            item["path"] = Path(os.path.relpath(source, parent)).as_posix()
+        except (ValueError, OSError):  # Different Windows drives cannot use relative paths.
             pass
     handle, temporary = tempfile.mkstemp(prefix=".clipcanvas-", suffix=".tmp", dir=str(target.parent))
     try:
