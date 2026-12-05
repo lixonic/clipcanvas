@@ -58,7 +58,7 @@ def run_setup(root, model):
     if not python.is_file():
         emit("progress", fraction=.02, message="Creating a private speech runtime…")
         subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True, env=environment)
-    emit("progress", fraction=.08, message="Installing local speech libraries (first setup only)…")
+    emit("progress", fraction=.08, message="Installing speech libraries (first setup only)…")
     subprocess.run([str(python), "-m", "pip", "install", "--disable-pip-version-check",
                     "--only-binary=:all:", f"faster-whisper=={FASTER_WHISPER_VERSION}",
                     f"huggingface-hub=={HUGGINGFACE_HUB_VERSION}",
@@ -69,7 +69,7 @@ def run_setup(root, model):
                                        "huggingface_hub": HUGGINGFACE_HUB_VERSION,
                                        "av": PYAV_VERSION,
                                        "device": "cpu", "compute_type": "int8"})
-    emit("progress", fraction=.35, message=f"Downloading the {model} speech model; audio stays on this computer…")
+    emit("progress", fraction=.35, message=f"Downloading the {model} speech model…")
     model_path = root / "models" / model
     model_path.mkdir(parents=True, exist_ok=True)
     worker = (
@@ -113,7 +113,7 @@ def main():
         run_setup(root.expanduser().resolve(), args.model)
         return 0
     except Exception as error:
-        emit("error", message="Local speech setup failed. Check the connection, available disk space and python3-venv. " + str(error))
+        emit("error", message="Speech setup failed. Check the connection, available disk space and python3-venv. " + str(error))
         return 1
 
 

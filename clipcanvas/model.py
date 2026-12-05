@@ -260,7 +260,7 @@ def _media_path(item, label, check_files):
     if not isinstance(path, str) or not path or "\x00" in path:
         raise ValueError(f"{label} has no valid file path.")
     if not Path(path).is_absolute():
-        raise ValueError(f"{label} needs an absolute local file path.")
+        raise ValueError(f"{label} needs an absolute file path.")
     if check_files and not Path(path).is_file():
         raise ValueError(f"Missing media: {path}\nRestore the file to its original location, or replace this item.")
 

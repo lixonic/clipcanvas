@@ -14,7 +14,7 @@ import tempfile
 import wave
 
 PRESETS = (('none', 'None'), ('pop', 'Pop'), ('crisp_pop', 'Crisp pop'),
-           ('click', 'Click'), ('whoosh', 'Whoosh'), ('file', 'Choose local sound…'))
+           ('click', 'Click'), ('whoosh', 'Whoosh'), ('file', 'Choose audio file…'))
 RATE = 48000
 DURATIONS = {'pop': .19, 'crisp_pop': .13, 'click': .07, 'whoosh': .46}
 SYNTH_VERSION = 1

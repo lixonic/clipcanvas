@@ -60,8 +60,8 @@ def build_package(output: Path) -> Path:
             "Section: video\nPriority: optional\n"
             "Maintainer: ClipCanvas contributors <clipcanvas@localhost>\n"
             f"Installed-Size: {size_kib}\nDepends: {', '.join(DEPENDENCIES)}\n"
-            "Description: Simple offline video creator for Ubuntu\n"
-            " Create landscape, portrait and square videos from local clips.\n"
+            "Description: Simple video editor for Ubuntu\n"
+            " Create landscape, portrait and square videos from your clips.\n"
             " Arrange clips, add transitions, titles, visual layers and captions,\n"
             " and export an MP4 from a native GTK desktop application.\n",
             encoding="utf-8",

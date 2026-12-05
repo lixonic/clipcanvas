@@ -1,6 +1,6 @@
 # ClipCanvas 0.28.0
 
-A fast, offline desktop video editor for Ubuntu. Pick a canvas, arrange clips, add transitions, captions, color grades, and audio layers, and export—with no account, cloud upload, subscription, or watermark.
+A fast desktop video editor for Ubuntu. Pick a canvas, arrange clips, add transitions, captions, color grades, and audio layers, and export cleanly without watermarks.
 
 > **Platform status:** Native Ubuntu 24.04 app (GTK 3 + FFmpeg). Windows support is planned; no Windows installer is available yet.
 
@@ -8,7 +8,7 @@ A fast, offline desktop video editor for Ubuntu. Pick a canvas, arrange clips, a
 
 ---
 
-Right-click a timeline video or audio clip and choose **Audio → Remove noise** to bring speech forward. Click again to restore the original mix. The speech model runs offline and ships with the installer.
+Right-click a timeline video or audio clip and choose **Audio → Remove noise** to bring speech forward. Click again to restore the original mix. The speech model ships with the installer.
 
 ## Install on Ubuntu
 
@@ -22,7 +22,7 @@ Right-click a timeline video or audio clip and choose **Audio → Remove noise**
 
 3. Launch **ClipCanvas** from the Ubuntu applications menu (or run `clipcanvas`).
 
-First-time installation fetches standard Ubuntu dependencies (GTK 3, GStreamer, FFmpeg). After that, editing and exporting work completely offline. Automatic captions perform a one-time local speech model download.
+First-time installation fetches standard Ubuntu dependencies (GTK 3, GStreamer, FFmpeg). Automatic captions perform a one-time speech model download.
 
 To uninstall later, use Ubuntu's app manager or run `sudo apt remove clipcanvas`. Your media, projects, and exports remain untouched.
 
@@ -35,9 +35,9 @@ To uninstall later, use Ubuntu's app manager or run `sudo apt remove clipcanvas`
 - **Manual watermark repair:** Right-click a video clip and choose **Mark watermark region…**. Draw a box around a stationary mark, compare the repaired frame, then apply it to the clip. Split the clip first for a mark visible during only part of a shot.
 - **Transitions & visual layers:** 9 illustrated transitions (including **Apply to all clips**), plus text titles, logos/images, and video overlays with entry/exit animations, opacity, stacking controls, and attached sound cues.
 - **Multi-lane audio & voice effects:** Layer WAV (16/24-bit PCM, 32-bit float), MP3, and other audio across multiple lanes with draggable fades, group volume/mute, audio extraction, pitch-preserving speed (`0.25×–4×`), and built-in voice effects (Amplify, Tone/EQ, Echo, Compressor with A/B audition).
-- **Offline speech captions:** Generate word-timed captions locally with automatic language detection or a dedicated **Malayalam** model (with bundled *Noto Sans Malayalam*, *Manjari*, and *Anek Malayalam* fonts). Includes spoken-word yellow highlights, reusable cross-project style presets, and SRT import/export.
+- **Speech captions:** Generate word-timed captions with automatic language detection or a dedicated **Malayalam** model (with bundled *Noto Sans Malayalam*, *Manjari*, and *Anek Malayalam* fonts). Includes spoken-word yellow highlights, reusable cross-project style presets, and SRT import/export.
 - **Live preview & fast export:** Stream full compositions—including multi-hour timelines with transitions, captions, and sound effects—using bounded picture/audio windowing and selectable **Full / HD / Fast** preview resolutions. Export to **Maximum quality MP4** (with Fast, Balanced, or Efficient speed presets and optional VAAPI hardware encoding) or **Lossless master MKV**.
-- **Safe local projects:** Projects save as `.clip` files (existing `.clipcanvas` files still open and save in place). Originals are never modified. Includes 30-second crash recovery, missing-media relinking, and **Save portable copy** to bundle a project with its media.
+- **Non-destructive projects:** Projects save as `.clip` files (existing `.clipcanvas` files still open and save in place). Originals are never modified. Includes 30-second crash recovery, missing-media relinking, and **Save portable copy** to bundle a project with its media.
 
 ---
 
@@ -82,7 +82,7 @@ To uninstall later, use Ubuntu's app manager or run `sudo apt remove clipcanvas`
 - **Originals stay safe:** Edits are non-destructive; exports always read your original media at the project canvas size.
 - **Overlay timing:** Layer, caption, and soundtrack timestamps stay fixed when you move or resize base clips—double-check their alignment after rearranging the main sequence.
 - **Heavy timelines:** Live preview computes effects on the CPU. If playback stutters, switch to **HD/Fast preview** or use **Project → Render smooth preview…**.
-- **Scope:** Focused on local editing—no stock library, cloud templates, collaboration, caption translation, or animated GIF layers.
+- **Scope:** Focused on direct timeline editing—no stock library, templates, collaboration, caption translation, or animated GIF layers.
 
 ---
 

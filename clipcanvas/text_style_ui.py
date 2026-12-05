@@ -96,7 +96,7 @@ class TextStyleEditor:
         for family, title in bundled_fonts.MALAYALAM_FONTS:
             self.malayalam_font.append(family, title)
         self.malayalam_font.set_active_id('')
-        self.malayalam_font.set_tooltip_text('Bundled for offline preview and export. Choose a family, then adjust size and Bold below.')
+        self.malayalam_font.set_tooltip_text('Bundled Malayalam fonts for preview and export. Choose a family, then adjust size and Bold below.')
         parent.pack_start(self.malayalam_font, False, False, 0)
         self.malayalam_font.connect('changed', self.choose_malayalam_font)
         row = Gtk.Box(spacing=12)
@@ -181,7 +181,7 @@ class TextStyleEditor:
         for family, title in bundled_fonts.MALAYALAM_FONTS:
             self.malayalam_font.append(family, title)
         self.malayalam_font.set_active_id('')
-        self.malayalam_font.set_tooltip_text('Bundled for offline preview and export. Choose a family, then adjust size and Bold below.')
+        self.malayalam_font.set_tooltip_text('Bundled Malayalam fonts for preview and export. Choose a family, then adjust size and Bold below.')
         self.malayalam_font.connect('changed', self.choose_malayalam_font)
         font_row.pack_start(self.malayalam_font, True, True, 0)
         typo.pack_start(font_row, False, False, 0)

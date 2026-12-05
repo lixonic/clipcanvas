@@ -123,7 +123,7 @@ class LayerTools:
         self.caption_srt_group.pack_start(self.export_srt_button,True,True,0)
         self.caption_tools_row.pack_end(self.caption_srt_group,False,False,0)
         self.captions_toolbar.pack_start(self.caption_tools_row,False,False,0)
-        self.captions_hint=caption('Select a caption to correct its words or timing. Speech recognition runs on your computer.')
+        self.captions_hint=caption('Select a caption to edit its words or timing.')
         self.captions_hint.get_style_context().add_class('dim-label')
         self.captions_toolbar.pack_start(self.captions_hint,False,False,0)
         panel.pack_start(self.captions_toolbar,False,False,0)
@@ -559,13 +559,13 @@ class LayerTools:
         settings=self.generation_settings()
         dialog=Gtk.Dialog(title='Caption settings',transient_for=w,modal=True);dialog.add_buttons('Cancel',Gtk.ResponseType.CANCEL,'Apply',Gtk.ResponseType.OK)
         content=dialog.get_content_area();content.set_border_width(18);content.set_spacing(12)
-        content.pack_start(caption('Speech recognition runs locally. The first use downloads a speech model and supporting software; later use works offline.'),False,False,0)
+        content.pack_start(caption('The first use downloads a speech model and supporting libraries.'),False,False,0)
         source=Gtk.ComboBoxText();source.append('video','Speech in the original video clips');source.append('mix','Full mix · include soundtracks');source.set_active_id(settings['source']);content.pack_start(source,False,False,0)
         choice=Gtk.ComboBoxText();choice.append(captions.MALAYALAM_MODEL,'Malayalam · trained for Malayalam speech');choice.append('large-v3-turbo','Turbo · multilingual');choice.append('small','Small · smaller download');choice.append('tiny','Tiny · quick, lower accuracy');choice.set_active_id(settings['model_name']);content.pack_start(choice,False,False,0)
         download=caption('')
         def model_status(*_):
             status=captions.runtime_status(model=choice.get_active_id())
-            download.set_text('Model installed · recognition works offline.' if status['ready'] else f'First download: about {status["download_mb"]} MB for the model, plus speech libraries. No footage is uploaded.')
+            download.set_text('Model installed and ready.' if status['ready'] else f'First download: about {status["download_mb"]} MB for the model, plus speech libraries.')
         choice.connect('changed',model_status);model_status();content.pack_start(download,False,False,0)
         language=Gtk.Entry();language.set_placeholder_text('Language code · leave empty to detect');language.set_tooltip_text('Examples: en, hi, ml, ta, ar. Empty detects the language.');language.set_text(settings['language'] or '');content.pack_start(language,False,False,0)
         message=caption('Malayalam uses its dedicated speech model. Apply saves settings for the next Generate; existing captions need regeneration.');content.pack_start(message,False,False,0)
@@ -594,7 +594,7 @@ class LayerTools:
         if w.project_path:snapshot['_project_path']=w.project_path
         progress_dialog=Gtk.Dialog(title='Generating captions',transient_for=w,modal=True);progress_dialog.add_button('Cancel',Gtk.ResponseType.CANCEL)
         model_title='Turbo' if model_name=='large-v3-turbo' else model_name.title()
-        content=progress_dialog.get_content_area();content.set_border_width(18);info=caption('Preparing local speech recognition with '+model_title+'…');content.pack_start(info,False,False,0)
+        content=progress_dialog.get_content_area();content.set_border_width(18);info=caption('Preparing speech recognition with '+model_title+'…');content.pack_start(info,False,False,0)
         bar=Gtk.ProgressBar();content.pack_start(bar,False,False,12)
         progress_dialog.connect('response',lambda *_:w.cancel_event.set());progress_dialog.connect('delete-event',lambda *_:(w.cancel_event.set() or True));progress_dialog.show_all()
         cancel=w.cancel_event;audio=w.temp/'speech-input.wav';active={'value':True}

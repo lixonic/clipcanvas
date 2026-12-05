@@ -279,7 +279,7 @@ class SoundEditor(Gtk.Box):
         for key, title in (('enter', 'Layer appears'), ('exit', 'Layer disappears'), ('both', 'Both')): self.trigger.append(key, title)
         self.trigger.set_active_id(config.get('trigger', 'enter')); row.pack_end(self.trigger, False, False, 0)
         self.pack_start(row, False, False, 0)
-        hint = label('Presets are original sounds generated locally. You can also use your own audio. Exit sounds finish at the layer’s end.')
+        hint = label('Built-in presets or your own audio files. Exit sounds finish at the layer’s end.')
         hint.get_style_context().add_class('dim-label'); self.pack_start(hint, False, False, 0)
         self.preset.connect('changed', self.selection_changed); self.selection_changed()
         self.connect('destroy', lambda _: self.stop_preview())

@@ -973,7 +973,7 @@ class ClipCanvasWindow(Gtk.Window):
                            lambda stack, _: self.workspace_entry.set_sensitive(stack.get_visible_child_name() == 'editor'))
         self.root.pack_start(self.stack,True,True,0)
         self.make_welcome();self.make_editor()
-        self.status=label('Local files. Your originals stay untouched.','dim-label');self.status.get_style_context().add_class('status')
+        self.status=label('Ready. Your original files stay untouched.','dim-label');self.status.get_style_context().add_class('status')
         self.status.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
         self.root.pack_start(self.status,False,False,0)
         self.stack.set_visible_child_name('welcome')
@@ -1073,7 +1073,6 @@ class ClipCanvasWindow(Gtk.Window):
             content.pack_start(label(f'{width} × {height} px','small',.5),False,False,0)
             b.add(content);b.connect('clicked',lambda _,w=width,h=height:self.start_project(w,h));cards.pack_start(b,False,False,0)
         outer.pack_start(cards,False,False,26)
-        outer.pack_start(label('No uploads. No account. Just your ideas, on your computer.','muted',.5),False,False,6)
         open_b=button('Open an existing project',self.open_project);open_b.set_halign(Gtk.Align.CENTER);outer.pack_start(open_b,False,False,10)
         self.stack.add_named(outer,'welcome')
 
@@ -1119,7 +1118,7 @@ class ClipCanvasWindow(Gtk.Window):
         self.media_imports.set_row_spacing(6);self.media_imports.set_column_spacing(6)
         self.media_imports.get_style_context().add_class('media-imports')
         for control in (
-            ui_theme.icon_button('document-open-symbolic',lambda:self.import_dialog('clips'),'Add local videos',label='Add videos',style='suggested-action'),
+            ui_theme.icon_button('document-open-symbolic',lambda:self.import_dialog('clips'),'Add videos',label='Add videos',style='suggested-action'),
             ui_theme.icon_button('image-x-generic-symbolic',lambda:self.import_dialog('image'),'Add photos as scenes with optional slow zoom',label='Add images'),
             ui_theme.icon_button('audio-x-generic-symbolic',lambda:self.import_dialog('audio'),'Add WAV, MP3, FLAC and other soundtracks',label='Add audio')):
             self.media_imports.add(control);control.get_parent().set_can_focus(False)
@@ -1674,7 +1673,7 @@ class ClipCanvasWindow(Gtk.Window):
             text = f'{count} layer{"s" if count != 1 else ""} · Drag on preview to position' if count else 'Add titles, logos, or overlay video'
         else:
             count = len(self.project.get('captions', []))
-            text = f'{count} caption{"s" if count != 1 else ""} · Click any line to edit' if count else 'Generate offline captions or import SRT'
+            text = f'{count} caption{"s" if count != 1 else ""} · Click any line to edit' if count else 'Generate captions from speech or import SRT'
         self.library_count_label.set_text(text)
 
     def size_portrait_workspace(self, pane, allocation):
@@ -2863,7 +2862,7 @@ class ClipCanvasWindow(Gtk.Window):
 
     def import_paths(self,paths,kind=None,add_to_timeline=False):
         if self.busy:return
-        self.set_busy(True);self.set_status('Reading local media…')
+        self.set_busy(True);self.set_status('Importing media…')
         def work():
             items=[];errors=[]
             for path in paths:
@@ -2898,7 +2897,7 @@ class ClipCanvasWindow(Gtk.Window):
             self.stack.set_visible_child_name('editor')
             self.changed() if add_to_timeline else self.refresh()
             self.schedule_proxies()
-            self.set_status(f'Imported {len(items)} local file(s). Click an asset in Your media to add it to the timeline.')
+            self.set_status(f'Imported {len(items)} file(s). Click an asset in Your media to add it to the timeline.')
         if errors:self.error('\n'.join(errors))
         return False
 
@@ -3231,7 +3230,6 @@ class ClipCanvasWindow(Gtk.Window):
         content.pack_start(label('Bringing your story together','section'),False,False,0)
         info=label('Preparing clips…','muted');info.set_line_wrap(True);info.set_max_width_chars(60);content.pack_start(info,False,False,0)
         bar=Gtk.ProgressBar();bar.set_show_text(True);content.pack_start(bar,False,False,0)
-        content.pack_start(label('This happens entirely on your computer.','small'),False,False,0)
         def cancel(*args):
             self.cancel_event.set();info.set_text('Cancelling…');dialog.set_response_sensitive(Gtk.ResponseType.CANCEL,False)
             return True
@@ -3478,7 +3476,7 @@ class ClipCanvasWindow(Gtk.Window):
 
     def help(self):
         dialog=Gtk.MessageDialog(transient_for=self,modal=True,message_type=Gtk.MessageType.INFO,buttons=Gtk.ButtonsType.CLOSE,text='A simple way to make your video')
-        dialog.format_secondary_text('1. Choose your canvas and import media. Click assets to add timeline copies; drag clips to reorder.\n2. Select a clip, then Edit, Picture or Audio for its settings.\n3. Click a round clip join to add or change a transition.\n4. Right-click a clip for grouped Edit, Picture, Audio, Motion, Arrange and Insert commands.\n5. Add WAV or other soundtracks; select and drag fade handles. Right-click → Audio → Voice effects for echo, gain, tone and compression; compare with/without effects before applying.\n6. In Layers, add text, images/logos, or overlay video. Text has four editable style presets. Select a logo for opacity and Full video; drag on the canvas to position.\n7. In Captions, Generate from speech, then select a cue to correct words/timing. Import/export SRT is also available.\n8. Select a timeline item and use Up / Down to arrange its row.\n9. Preview your complete mix, then Export.\n\nDrag edges to trim, the ruler to scrub, or the divider to resize the timeline.\nThe folder button shows or hides your media browser.\n\nCtrl+S Save · Ctrl+Shift+S Save as · Ctrl+O Open\nCtrl+C/V Copy/paste · Ctrl+X Cut · Delete Remove · Ctrl+A Select all\nShift+right-click Select all videos/audio · Ctrl+click Toggle · Shift+click Range\nCtrl+wheel Zoom timeline or preview under pointer · Ctrl+Z Undo · S Split\n\nProject menu: portable copy, relink media, recover unsaved edits.\nRecovery copies save every 30 seconds. Original media is not backed up.\nScrubbing shows composed frames; Preview includes effects and mixed sound.\nExports read originals. Soundtracks stop at the video end.\n\nClipCanvas '+__version__+' · Native, local, and free.')
+        dialog.format_secondary_text('1. Choose your canvas and import media. Click assets to add timeline copies; drag clips to reorder.\n2. Select a clip, then Edit, Picture or Audio for its settings.\n3. Click a round clip join to add or change a transition.\n4. Right-click a clip for grouped Edit, Picture, Audio, Motion, Arrange and Insert commands.\n5. Add WAV or other soundtracks; select and drag fade handles. Right-click → Audio → Voice effects for echo, gain, tone and compression; compare with/without effects before applying.\n6. In Layers, add text, images/logos, or overlay video. Text has four editable style presets. Select a logo for opacity and Full video; drag on the canvas to position.\n7. In Captions, Generate from speech, then select a cue to correct words/timing. Import/export SRT is also available.\n8. Select a timeline item and use Up / Down to arrange its row.\n9. Preview your complete mix, then Export.\n\nDrag edges to trim, the ruler to scrub, or the divider to resize the timeline.\nThe folder button shows or hides your media browser.\n\nCtrl+S Save · Ctrl+Shift+S Save as · Ctrl+O Open\nCtrl+C/V Copy/paste · Ctrl+X Cut · Delete Remove · Ctrl+A Select all\nShift+right-click Select all videos/audio · Ctrl+click Toggle · Shift+click Range\nCtrl+wheel Zoom timeline or preview under pointer · Ctrl+Z Undo · S Split\n\nProject menu: portable copy, relink media, recover unsaved edits.\nRecovery copies save every 30 seconds. Original media is not backed up.\nScrubbing shows composed frames; Preview includes effects and mixed sound.\nExports read originals. Soundtracks stop at the video end.\n\nClipCanvas '+__version__)
         dialog.run();dialog.destroy()
 
     def keypress(self,w,event):

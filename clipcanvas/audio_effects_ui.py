@@ -127,7 +127,7 @@ class VoiceEffectsDialog(Gtk.Dialog):
         item=copy.deepcopy(self.item);item['audio_effects']=value
         cancel=threading.Event();self.cancel_event=cancel;serial=self.serial
         output=self.owner.temp/('voice-audition-'+uuid.uuid4().hex+'.wav');self.samples.append(output)
-        self.listen.set_sensitive(False);self.compare.set_sensitive(False);self.status.set_text('Preparing a short local voice preview…')
+        self.listen.set_sensitive(False);self.compare.set_sensitive(False);self.status.set_text('Preparing a short voice preview…')
         def finish(error):
             if self.closed or serial!=self.serial:
                 output.unlink(missing_ok=True);return False

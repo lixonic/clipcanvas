@@ -209,7 +209,7 @@ def transcription_dir(runtime_dir=None):
 
 def _model_name(model):
     if model not in MODEL_DOWNLOAD_MB:
-        raise ValueError("Choose Malayalam, Tiny, Base, Small or Turbo for local captions.")
+        raise ValueError("Choose Malayalam, Tiny, Base, Small or Turbo for speech captions.")
     return model
 
 
@@ -307,7 +307,7 @@ def _run_worker(command, progress=None, cancel=None, env=None):
                 elif message.get("type") == "result":
                     result = message.get("result")
                 elif message.get("type") == "error":
-                    failure = str(message.get("message", "Local captions failed."))
+                    failure = str(message.get("message", "Caption generation failed."))
             process.wait()
             if cancel is not None and cancel.is_set():
                 raise CaptionCancelled("Caption generation cancelled.")
@@ -315,7 +315,7 @@ def _run_worker(command, progress=None, cancel=None, env=None):
                 log.seek(0, os.SEEK_END)
                 log.seek(max(0, log.tell() - 2000))
                 detail = log.read().decode("utf-8", "replace").strip()
-                raise CaptionError(failure or "The local caption worker failed. " + detail)
+                raise CaptionError(failure or "The caption worker failed. " + detail)
             if progress:
                 progress(1.0, "Captions ready." if isinstance(result, dict) and "captions" in result else "Speech model ready.")
             return result
@@ -333,13 +333,13 @@ def setup_transcription(runtime_dir=None, model="small", progress=None, cancel=N
     status = runtime_status(runtime_dir, model)
     if status['ready']:
         if progress:
-            progress(1.0, "Using the installed local speech model.")
+            progress(1.0, "Using the installed speech model.")
         return status
     helper = Path(__file__).resolve().parent.parent / "tools" / "setup_transcription.py"
     if not helper.is_file():
         raise CaptionError("The speech setup helper is missing. Reinstall ClipCanvas.")
     if progress:
-        progress(0.0, "Setting up local speech recognition…")
+        progress(0.0, "Setting up speech recognition…")
     return _run_worker([sys.executable, "-u", str(helper), "--runtime-dir",
                         str(transcription_dir(runtime_dir)), "--model", model], progress, cancel)
 
@@ -356,7 +356,7 @@ def generate_from_audio(path, runtime_dir=None, model="small", language=None, pr
         raise CaptionCancelled("Caption generation cancelled.")
     source = Path(path).expanduser().resolve()
     if not source.is_file():
-        raise CaptionError("Choose a readable local audio or video file for captions.")
+        raise CaptionError("Choose a readable audio or video file for captions.")
     if language is not None and (not isinstance(language, str) or not re.fullmatch(r"[a-z]{2,3}", language)):
         raise ValueError("Use a language code such as en, hi or ml, or automatic detection.")
     model = _model_name(model)
@@ -365,12 +365,12 @@ def generate_from_audio(path, runtime_dir=None, model="small", language=None, pr
     model = model_for_language(model, language)
     status = runtime_status(runtime_dir, model)
     if not status["ready"]:
-        raise CaptionError("Download the local speech model in Captions first. After setup, recognition works offline.")
+        raise CaptionError("Download a speech model in Captions first.")
     environment = os.environ.copy()
     environment.update({"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
                         "HF_HUB_DISABLE_TELEMETRY": "1", "HF_HOME": str(transcription_dir(runtime_dir) / "cache")})
     if progress:
-        progress(0.0, "Loading the local speech model…")
+        progress(0.0, "Loading the speech model…")
     command = [status["python"], "-I", "-u", str(Path(__file__).resolve()), "--worker",
                str(source), status["model_path"], language or ""]
     result = _run_worker(command, progress, cancel, environment)
@@ -411,7 +411,7 @@ def _worker():
     try:
         from faster_whisper import WhisperModel
         source, model_path, language = sys.argv[2:5]
-        _emit({"type": "progress", "fraction": .02, "message": "Loading the local speech model…"})
+        _emit({"type": "progress", "fraction": .02, "message": "Loading the speech model…"})
         model = WhisperModel(model_path, device="cpu", compute_type="int8",
                              cpu_threads=min(4, os.cpu_count() or 2), num_workers=1,
                              local_files_only=True)
@@ -454,13 +454,13 @@ def _worker():
             elif segment.text.strip() and segment.end > segment.start:
                 captions.append({"start": float(segment.start), "end": float(segment.end), "text": segment.text.strip()})
             _emit({"type": "progress", "fraction": min(.98, .05 + .93 * segment.end / max(info.duration, .001)),
-                   "message": "Recognizing speech on this computer…"})
+                   "message": "Recognizing speech…"})
             if len(captions) > MAX_CAPTIONS:
                 raise ValueError("This recording produces more than 5000 captions. Use a shorter video.")
         _emit({"type": "result", "result": {"captions": captions, "language": info.language}})
         return 0
     except Exception as error:
-        _emit({"type": "error", "message": "Local speech recognition failed: " + str(error)})
+        _emit({"type": "error", "message": "Speech recognition failed: " + str(error)})
         return 1
 
 
