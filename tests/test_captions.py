@@ -115,7 +115,7 @@ class CaptionTests(unittest.TestCase):
         spec=importlib.util.spec_from_file_location('setup_transcription',Path(__file__).resolve().parents[1]/'tools/setup_transcription.py')
         setup=importlib.util.module_from_spec(spec);spec.loader.exec_module(setup)
         with tempfile.TemporaryDirectory() as d:
-            root=Path(d);python=root/'venv/bin/python';python.parent.mkdir(parents=True);python.touch()
+            root=Path(d);python=root/('venv/Scripts/python.exe' if os.name=='nt' else 'venv/bin/python');python.parent.mkdir(parents=True);python.touch()
             with mock.patch.object(setup.subprocess,'run') as run,mock.patch.object(setup,'emit'):
                 setup.run_setup(root,captions.MALAYALAM_MODEL)
             command=run.call_args.args[0]
@@ -140,7 +140,7 @@ class CaptionTests(unittest.TestCase):
 
     def test_incompatible_runtime_is_not_ready(self):
         with tempfile.TemporaryDirectory() as d:
-            root=Path(d);python=root/'venv/bin/python';python.parent.mkdir(parents=True);python.touch()
+            root=Path(d);python=root/('venv/Scripts/python.exe' if os.name=='nt' else 'venv/bin/python');python.parent.mkdir(parents=True);python.touch()
             model_dir=root/'models/tiny';model_dir.mkdir(parents=True)
             for name in ('model.bin','config.json','tokenizer.json','ready.json'):(model_dir/name).touch()
             marker=root/'runtime.json'

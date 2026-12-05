@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -280,7 +281,9 @@ class ColorGradingTests(unittest.TestCase):
             {'exposure':3,'contrast':2,'gamma':.25,'shadows':1,'highlights':-1,'strength':.5},
             {'exposure':-3,'contrast':.25,'gamma':3,'temperature':-1,'tint':1,'strength':.33}]
         with tempfile.TemporaryDirectory() as folder:
-            scratch = Path(folder)/"grade's: [LUT], files";scratch.mkdir()
+            dirname = "grade's [LUT], files" if os.name == 'nt' else "grade's: [LUT], files"
+            scratch = Path(folder) / dirname
+            scratch.mkdir()
             for grade in grades:
                 clip = {'color_grade':grade,'saturation':1.35}
                 outputs = []

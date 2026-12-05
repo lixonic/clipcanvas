@@ -207,6 +207,44 @@ def collect_dlls(roots, mingw_bin: Path) -> list[Path]:
     return [collected[key] for key in sorted(collected)]
 
 
+def typelib_dlls(typelib_dir: Path, mingw_bin: Path) -> list[Path]:
+    """Return MinGW DLLs referenced by GI typelibs plus core GTK/Fontconfig DLLs."""
+    available: dict[str, Path] = {
+        path.name.lower(): path
+        for path in mingw_bin.iterdir()
+        if path.is_file() and path.suffix.lower() == ".dll"
+    }
+    wanted = {
+        "libgtk-3-0.dll",
+        "libgdk-3-0.dll",
+        "libepoxy-0.dll",
+        "libatk-1.0-0.dll",
+        "libpangocairo-1.0-0.dll",
+        "libpango-1.0-0.dll",
+        "libpangowin32-1.0-0.dll",
+        "libpangoft2-1.0-0.dll",
+        "libgdk_pixbuf-2.0-0.dll",
+        "libgstreamer-1.0-0.dll",
+        "libgstapp-1.0-0.dll",
+        "libgstvideo-1.0-0.dll",
+        "libgstaudio-1.0-0.dll",
+        "libgstpbutils-1.0-0.dll",
+        "libfontconfig-1.dll",
+        "libgio-2.0-0.dll",
+        "libglib-2.0-0.dll",
+        "libgobject-2.0-0.dll",
+        "libcairo-2.dll",
+        "libcairo-gobject-2.dll",
+        "librsvg-2-2.dll",
+    }
+    if typelib_dir.is_dir():
+        for typelib in sorted(typelib_dir.glob("*.typelib")):
+            data = typelib.read_bytes()
+            for match in re.findall(rb"[A-Za-z0-9_.+-]+\.dll", data):
+                wanted.add(match.decode("ascii", errors="ignore").lower())
+    return [available[key] for key in sorted(wanted) if key in available]
+
+
 def _copy_file(source: Path, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, destination)
@@ -217,7 +255,7 @@ def _rewrite_loaders_cache(text: str) -> str:
     lines = []
     for line in text.splitlines():
         normalized = line.replace("\\\\", "/").replace("\\", "/")
-        match = re.match(r'^"([^"]*?/)(lib/gdk-pixbuf-2\.0/[^"]+)"$', normalized.strip())
+        match = re.match(r'^"([^"]*?/?)(lib/gdk-pixbuf-2\.0/[^"]+)"$', normalized.strip())
         if match:
             lines.append(f'"{match.group(2)}"')
         else:
@@ -229,12 +267,17 @@ def _find_iscc() -> Path | None:
     found = shutil.which("iscc") or shutil.which("ISCC.exe")
     if found:
         return Path(found)
-    for env_var in ("ProgramFiles(x86)", "ProgramFiles"):
+    candidates: list[Path] = []
+    for env_var in ("ProgramFiles(x86)", "PROGRAMFILES(X86)", "ProgramFiles", "PROGRAMFILES"):
         base = os.environ.get(env_var)
         if base:
-            candidate = Path(base) / "Inno Setup 6" / "ISCC.exe"
-            if candidate.is_file():
-                return candidate
+            candidates.append(Path(base) / "Inno Setup 6" / "ISCC.exe")
+    drive = os.environ.get("SystemDrive", "C:")
+    candidates.append(Path(f"{drive}\\Program Files (x86)\\Inno Setup 6\\ISCC.exe"))
+    candidates.append(Path(f"{drive}\\Program Files\\Inno Setup 6\\ISCC.exe"))
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
     return None
 
 
@@ -279,7 +322,7 @@ def build_bundle(output: Path) -> Path:
     magic_src = PROJECT / "clipcanvas" / "magic_fill.c"
     magic_dll = staging / "clipcanvas" / "_magic_fill.dll"
     subprocess.run(
-        [gcc, "-O3", "-ffast-math", "-shared", "-o", str(magic_dll), str(magic_src), "-lm"],
+        [gcc, "-O3", "-ffast-math", "-static-libgcc", "-shared", "-o", str(magic_dll), str(magic_src), "-lm"],
         check=True,
     )
 
@@ -289,15 +332,21 @@ def build_bundle(output: Path) -> Path:
         ico_path = build_ico(PROJECT / "packaging" / "clipcanvas.svg", tmp_path / "clipcanvas.ico")
         res_obj = tmp_path / "clipcanvas.res"
         maj, min_, pat = _version_tuple(VERSION)
+        rc_src = (PROJECT / "packaging" / "windows" / "clipcanvas.rc").read_text(encoding="utf-8")
+        rc_file = tmp_path / "clipcanvas.rc"
+        rc_file.write_text(
+            f"#define CC_VER_MAJOR {maj}\n"
+            f"#define CC_VER_MINOR {min_}\n"
+            f"#define CC_VER_PATCH {pat}\n"
+            f'#define CC_VER_STR "{VERSION}"\n'
+            + rc_src,
+            encoding="utf-8",
+        )
         subprocess.run(
             [
                 windres,
-                str(PROJECT / "packaging" / "windows" / "clipcanvas.rc"),
+                str(rc_file),
                 "-I", str(ico_path.parent),
-                f"-DCC_VER_MAJOR={maj}",
-                f"-DCC_VER_MINOR={min_}",
-                f"-DCC_VER_PATCH={pat}",
-                f'-DCC_VER_STR="{VERSION}"',
                 "-O", "coff",
                 "-o", str(res_obj),
             ],
@@ -305,7 +354,7 @@ def build_bundle(output: Path) -> Path:
         )
         subprocess.run(
             [
-                gcc, "-O2", "-Wall", "-Wextra", "-mwindows", "-municode",
+                gcc, "-O2", "-Wall", "-Wextra", "-mwindows", "-municode", "-static-libgcc",
                 str(PROJECT / "packaging" / "windows" / "launcher.c"),
                 str(res_obj),
                 "-o", str(staging / "ClipCanvas.exe"),
@@ -415,9 +464,13 @@ def build_bundle(output: Path) -> Path:
         if compiler.is_file():
             subprocess.run([str(compiler), str(schemas_dst)], check=True)
 
-    gtk_ini = staging / "share" / "gtk-3.0" / "settings.ini"
-    gtk_ini.parent.mkdir(parents=True, exist_ok=True)
-    gtk_ini.write_text("[Settings]\ngtk-theme-name=Adwaita\ngtk-icon-theme-name=Adwaita\n", encoding="utf-8")
+    settings_text = "[Settings]\ngtk-theme-name=Adwaita\ngtk-icon-theme-name=Adwaita\n"
+    for gtk_ini in (
+        staging / "etc" / "gtk-3.0" / "settings.ini",
+        staging / "share" / "gtk-3.0" / "settings.ini",
+    ):
+        gtk_ini.parent.mkdir(parents=True, exist_ok=True)
+        gtk_ini.write_text(settings_text, encoding="utf-8")
 
     fonts_etc = prefix / "etc" / "fonts"
     if fonts_etc.is_dir():
@@ -447,7 +500,11 @@ def build_bundle(output: Path) -> Path:
             _copy_file(src, hicolor_dst / item)
     _copy_file(PROJECT / "packaging" / "clipcanvas.svg", hicolor_dst / "scalable" / "apps" / "clipcanvas.svg")
 
-    # 10. Recursively trace & copy all required MinGW DLLs into bin/
+    # 10. Recursively trace & copy all required MinGW DLLs (including GI typelib DLLs) into bin/
+    extra_typelib_dlls = typelib_dlls(typelib_dst, mingw_bin)
+    for dll in extra_typelib_dlls:
+        if not (bin_dst / dll.name).is_file():
+            _copy_file(dll, bin_dst / dll.name)
     dll_roots = [
         bin_dst,
         py_lib_dst / "lib-dynload",
@@ -456,16 +513,11 @@ def build_bundle(output: Path) -> Path:
         gst_dst,
         magic_dll,
         staging / "libexec",
+        *extra_typelib_dlls,
     ]
     for dll in collect_dlls(dll_roots, mingw_bin):
-        _copy_file(dll, bin_dst / dll.name)
-    # libfontconfig-1.dll may be loaded dynamically via ctypes in bundled_fonts.py.
-    fontconfig_dll = mingw_bin / "libfontconfig-1.dll"
-    if fontconfig_dll.is_file() and not (bin_dst / fontconfig_dll.name).is_file():
-        _copy_file(fontconfig_dll, bin_dst / fontconfig_dll.name)
-        for dll in collect_dlls([bin_dst / fontconfig_dll.name], mingw_bin):
-            if not (bin_dst / dll.name).is_file():
-                _copy_file(dll, bin_dst / dll.name)
+        if not (bin_dst / dll.name).is_file():
+            _copy_file(dll, bin_dst / dll.name)
 
     return staging
 

@@ -95,6 +95,8 @@ class ScrubSession:
             self._source_pts = self._source_picture = None
         if pipeline is not None:
             pipeline.set_state(Gst.State.NULL)
+            pipeline.get_state(Gst.SECOND)
+            pipeline = None
         if range_filter is not None:
             range_filter.close()
         if lease_dir is not None:

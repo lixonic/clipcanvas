@@ -1,8 +1,12 @@
 """Licensed Malayalam fonts shared by preview, font pickers and export."""
+import contextlib
 import ctypes
 from functools import lru_cache
+import os
 from pathlib import Path
 import sys
+
+from . import platform_compat
 
 
 MALAYALAM_FONTS = (
@@ -15,6 +19,22 @@ MALAYALAM_SAMPLE = 'മലയാളം അടിക്കുറിപ്പു�
 
 def has_malayalam(text):
     return any('\u0d00' <= char <= '\u0d7f' for char in text)
+
+
+def _load_win_fontconfig():
+    """Locate and load libfontconfig-1.dll on Windows across bundled/MSYS2 paths."""
+    with contextlib.ExitStack() as stack:
+        add_dll_dir = getattr(os, 'add_dll_directory', None)
+        for folder in platform_compat.bundled_bin_dirs():
+            candidate = folder / 'libfontconfig-1.dll'
+            if candidate.is_file():
+                if add_dll_dir is not None:
+                    try:
+                        stack.enter_context(add_dll_dir(str(folder)))
+                    except OSError:
+                        pass
+                return ctypes.CDLL(str(candidate), winmode=0)
+        return ctypes.CDLL('libfontconfig-1.dll', winmode=0)
 
 
 @lru_cache(maxsize=1)
@@ -31,7 +51,7 @@ def register():
             if not gdi32.AddFontResourceExW(str(path), 0x10, None):
                 raise RuntimeError(f'Could not load bundled font {path.name}.')
         try:
-            library = ctypes.CDLL('libfontconfig-1.dll')
+            library = _load_win_fontconfig()
             library.FcConfigGetCurrent.restype = ctypes.c_void_p
             library.FcConfigAppFontAddFile.argtypes = (ctypes.c_void_p, ctypes.c_char_p)
             library.FcConfigAppFontAddFile.restype = ctypes.c_int
@@ -44,6 +64,8 @@ def register():
                 library.FcConfigBuildFonts(config)
         except OSError:
             pass
+        import gi
+        gi.require_version('PangoCairo', '1.0')
         from gi.repository import PangoCairo
         PangoCairo.FontMap.get_default().changed()
         return True
@@ -63,6 +85,8 @@ def register():
             raise RuntimeError(f'Could not load bundled font {path.name}.')
     if not library.FcConfigBuildFonts(config):
         raise RuntimeError('Could not prepare bundled Malayalam fonts.')
+    import gi
+    gi.require_version('PangoCairo', '1.0')
     from gi.repository import PangoCairo
     PangoCairo.FontMap.get_default().changed()
     return True

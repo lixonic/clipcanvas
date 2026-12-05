@@ -953,13 +953,33 @@ def _bind_magic_lib(lib):
     return lib
 
 
+def _load_cdll(path):
+    """Load a native shared library, searching bundled Windows bin dirs if needed."""
+    import contextlib
+    import ctypes
+    if os.name != 'nt':
+        return ctypes.CDLL(str(path))
+    try:
+        return ctypes.CDLL(str(path))
+    except OSError:
+        with contextlib.ExitStack() as stack:
+            add_dll_dir = getattr(os, 'add_dll_directory', None)
+            if add_dll_dir is not None:
+                for folder in [Path(path).resolve().parent, *platform_compat.bundled_bin_dirs()]:
+                    if folder.is_dir():
+                        try:
+                            stack.enter_context(add_dll_dir(str(folder)))
+                        except OSError:
+                            pass
+            return ctypes.CDLL(str(path), winmode=0)
+
+
 def _load_magic_lib():
     """Load the native C temporal PatchMatch shared library (compiling on demand if needed)."""
     global _magic_lib_loaded, _magic_lib_handle
     with _magic_lib_lock:
         if _magic_lib_loaded:
             return _magic_lib_handle
-        import ctypes
         import os
         import shutil
         _magic_lib_loaded = True
@@ -967,7 +987,7 @@ def _load_magic_lib():
         bundled = Path(__file__).with_name(lib_name)
         if bundled.is_file():
             try:
-                _magic_lib_handle = _bind_magic_lib(ctypes.CDLL(str(bundled)))
+                _magic_lib_handle = _bind_magic_lib(_load_cdll(bundled))
                 return _magic_lib_handle
             except OSError:
                 pass
@@ -975,7 +995,7 @@ def _load_magic_lib():
         cached = magic_cache_dir() / lib_name
         if cached.is_file() and (not source.is_file() or cached.stat().st_mtime_ns >= source.stat().st_mtime_ns):
             try:
-                _magic_lib_handle = _bind_magic_lib(ctypes.CDLL(str(cached)))
+                _magic_lib_handle = _bind_magic_lib(_load_cdll(cached))
                 return _magic_lib_handle
             except OSError:
                 pass
@@ -990,8 +1010,7 @@ def _load_magic_lib():
                 tmp_path = Path(tmp_name)
                 try:
                     compile_cmd = [cc, '-O3', '-ffast-math']
-                    if os.name != 'nt':
-                        compile_cmd.append('-fPIC')
+                    compile_cmd.append('-static-libgcc' if os.name == 'nt' else '-fPIC')
                     compile_cmd.extend(['-shared', '-o', str(tmp_path), str(source), '-lm'])
                     subprocess.run(
                         compile_cmd,
@@ -999,7 +1018,7 @@ def _load_magic_lib():
                         **platform_compat.subprocess_kwargs(),
                     )
                     os.replace(tmp_path, cached)
-                    _magic_lib_handle = _bind_magic_lib(ctypes.CDLL(str(cached)))
+                    _magic_lib_handle = _bind_magic_lib(_load_cdll(cached))
                     return _magic_lib_handle
                 finally:
                     if tmp_path.exists():

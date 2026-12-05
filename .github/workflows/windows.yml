@@ -54,25 +54,34 @@ jobs:
       - name: Check Python syntax and compile Magic Fill DLL
         run: |
           python -m compileall -q clipcanvas tools tests build_windows.py
-          gcc -O3 -ffast-math -shared -o clipcanvas/_magic_fill.dll clipcanvas/magic_fill.c -lm
+          gcc -O3 -ffast-math -static-libgcc -shared -o clipcanvas/_magic_fill.dll clipcanvas/magic_fill.c -lm
 
       - name: Run Windows core and rendering tests
         run: |
-          PYTHONPATH=tests:. python -m unittest \
-            test_platform_windows \
-            test_model \
-            test_engine \
-            test_wav \
-            test_watermark \
-            test_workflow \
-            test_captions \
-            test_images \
-            test_crop \
-            test_color_grading \
-            test_effects_project \
-            test_auto_proxy \
-            test_caption_highlights \
-            -v
+          python - <<'PY'
+          import sys
+          import unittest
+
+          sys.path[:0] = ['tests', '.']
+          modules = [
+              'test_platform_windows',
+              'test_model',
+              'test_engine',
+              'test_wav',
+              'test_watermark',
+              'test_workflow',
+              'test_captions',
+              'test_images',
+              'test_crop',
+              'test_color_grading',
+              'test_effects_project',
+              'test_auto_proxy',
+              'test_caption_highlights',
+          ]
+          suite = unittest.defaultTestLoader.loadTestsFromNames(modules)
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          sys.exit(0 if result.wasSuccessful() else 1)
+          PY
 
       - name: Build Windows portable bundle and Inno Setup installer
         run: |
@@ -87,9 +96,11 @@ jobs:
           $env:PATH = "$root\bin;$env:SystemRoot\System32;$env:SystemRoot"
           $env:CLIPCANVAS_ROOT = $root
           $env:CLIPCANVAS_BIN_DIR = "$root\bin"
+          $env:PYTHONHOME = $root
           $env:PYTHONPATH = $root
           $env:PYTHONUTF8 = "1"
           $env:GI_TYPELIB_PATH = "$root\lib\girepository-1.0"
+          $env:GSETTINGS_SCHEMA_DIR = "$root\share\glib-2.0\schemas"
           $env:GTK_DATA_PREFIX = $root
           $env:GTK_EXE_PREFIX = $root
           $env:GDK_PIXBUF_MODULE_FILE = "$root\lib\gdk-pixbuf-2.0\2.10.0\loaders.cache"
@@ -99,7 +110,14 @@ jobs:
           $env:FONTCONFIG_PATH = "$root\etc\fonts"
           $env:XDG_DATA_DIRS = "$root\share"
 
+          if ((Get-Command ISCC.exe -ErrorAction SilentlyContinue) -or (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") -or (Test-Path "$env:ProgramFiles\Inno Setup 6\ISCC.exe")) {
+              if (-not (Get-ChildItem dist/*-Setup-x64.exe)) {
+                  throw "ISCC.exe is installed but Setup-x64.exe was not built"
+              }
+          }
+
           & "$root\bin\python.exe" -c @"
+          import sys
           import tempfile
           from pathlib import Path
           import gi
@@ -111,6 +129,15 @@ jobs:
           Gst.init(None)
           for plugin in ('playbin', 'appsink', 'appsrc', 'matroskademux', 'audioconvert', 'audioresample', 'volume'):
               assert Gst.ElementFactory.find(plugin) is not None, f'Missing GStreamer element: {plugin}'
+          svg_pixbuf = GdkPixbuf.Pixbuf.new_from_file(str(Path(r'$root') / 'packaging' / 'clipcanvas.svg'))
+          assert svg_pixbuf is not None and svg_pixbuf.get_width() > 0, 'SVG icon failed to load standalone'
+          if '.' not in sys.path:
+              sys.path.append('.')
+          import build_windows
+          exe = Path(r'$root') / 'ClipCanvas.exe'
+          assert exe.is_file(), f'Missing {exe}'
+          exe_imports = build_windows.pe_imports(exe)
+          assert not any(d.lower().startswith(('libgcc', 'libwinpthread', 'libstdc++')) for d in exe_imports), exe_imports
           from clipcanvas import bundled_fonts, engine, model, watermark
           assert bundled_fonts.register(), 'Bundled Malayalam font registration failed'
           ffmpeg_bin, _ = engine._tool('ffmpeg')

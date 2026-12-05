@@ -133,9 +133,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     SetEnvironmentVariableW(L"CLIPCANVAS_ROOT", root);
     SetEnvironmentVariableW(L"CLIPCANVAS_BIN_DIR", bin_dir);
     prepend_env_path(L"PYTHONPATH", root);
+    SetEnvironmentVariableW(L"PYTHONHOME", root);
     SetEnvironmentVariableW(L"PYTHONUTF8", L"1");
 
     set_env_subpath(L"GI_TYPELIB_PATH", root, L"lib\\girepository-1.0");
+    set_env_subpath(L"GSETTINGS_SCHEMA_DIR", root, L"share\\glib-2.0\\schemas");
     SetEnvironmentVariableW(L"GTK_DATA_PREFIX", root);
     SetEnvironmentVariableW(L"GTK_EXE_PREFIX", root);
     set_env_subpath(L"GDK_PIXBUF_MODULE_FILE", root, L"lib\\gdk-pixbuf-2.0\\2.10.0\\loaders.cache");

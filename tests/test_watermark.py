@@ -421,7 +421,7 @@ class WatermarkTests(unittest.TestCase):
             ], input=bytes(raw), env=env, check=True)
 
             region = [204 / width, 178 / height, 266 / width, 216 / height]
-            with mock.patch.dict(os.environ, {'XDG_CACHE_HOME': str(cache_home)}):
+            with mock.patch.dict(os.environ, {'XDG_CACHE_HOME': str(cache_home), 'LOCALAPPDATA': str(cache_home)}):
                 progress_events = []
                 magic = watermark.bake_magic_region(
                     source, region, bake_start=0.0, bake_end=frames / fps,

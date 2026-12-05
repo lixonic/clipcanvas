@@ -152,8 +152,13 @@ def masks(key, direction, width, height, values, scratch, tag, cancel=None):
                 _check(cancel)
                 target = destination/source.name
                 if not target.exists():
-                    try:os.link(source,target)
-                    except OSError:shutil.copyfile(source,target)
+                    if os.name == 'nt':
+                        shutil.copyfile(source, target)
+                    else:
+                        try:
+                            os.link(source, target)
+                        except OSError:
+                            shutil.copyfile(source, target)
             sequences.append((phase.name,destination/'%06d.png'))
         while len(_entries)>MAX_CACHE_ENTRIES or sum(size for _,size in _entries.values())>MAX_CACHE_BYTES:
             _, (old, _) = _entries.popitem(last=False)

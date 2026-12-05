@@ -158,6 +158,30 @@ class PlatformWindowsTests(unittest.TestCase):
             collected = build_windows.collect_dlls([stage_bin], mingw_bin)
             self.assertEqual([p.name for p in collected], ["libglib-2.0-0.dll", "libgtk-3-0.dll"])
 
+            typelib_dir = root / "girepository-1.0"
+            typelib_dir.mkdir()
+            typelib_bin = root / "typelib_mingw_bin"
+            typelib_bin.mkdir()
+            (typelib_bin / "libcustom-typelib-0.dll").write_bytes(_make_synthetic_pe64(["libcustom-dep-0.dll"]))
+            (typelib_bin / "libcustom-dep-0.dll").write_bytes(_make_synthetic_pe64(["KERNEL32.dll"]))
+            (typelib_dir / "Custom-1.0.typelib").write_bytes(b"\x00GTYP\x00libcustom-typelib-0.dll\x00")
+            discovered = build_windows.typelib_dlls(typelib_dir, typelib_bin)
+            self.assertEqual([p.name for p in discovered], ["libcustom-typelib-0.dll"])
+            transitive = build_windows.collect_dlls(discovered, typelib_bin)
+            self.assertEqual([p.name for p in transitive], ["libcustom-dep-0.dll"])
+
+    def test_rewrite_loaders_cache_normalizes_windows_and_relative_paths(self):
+        raw = (
+            "# GdkPixbuf Image Loader Modules file\n"
+            '"C:\\\\msys64\\\\ucrt64\\\\lib\\\\gdk-pixbuf-2.0\\\\2.10.0\\\\loaders\\\\libpixbufloader-svg.dll"\n'
+            '"lib/gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader-png.dll"\n'
+            '"svg" 6 "librsvg" "Scalable Vector Graphics" "LGPL"\n'
+        )
+        rewritten = build_windows._rewrite_loaders_cache(raw)
+        self.assertIn('"lib/gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader-svg.dll"\n', rewritten)
+        self.assertIn('"lib/gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader-png.dll"\n', rewritten)
+        self.assertNotIn("C:", rewritten)
+
     def test_build_ico_creates_valid_multi_icon(self):
         try:
             import gi

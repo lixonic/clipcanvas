@@ -223,10 +223,13 @@ def lease_available(path, edge, scratch):
     lease = Path(scratch) / ('proxy-' + Path(target).name)
     try:
         if not lease.exists():
-            try:
-                os.link(target, lease)
-            except OSError:
+            if os.name == 'nt':
                 shutil.copyfile(target, lease)
+            else:
+                try:
+                    os.link(target, lease)
+                except OSError:
+                    shutil.copyfile(target, lease)
         # Playback leases hits without calling prepare(). Retain LRU
         # recency, but keep a valid lease even if concurrent eviction won.
         try:
@@ -451,10 +454,13 @@ def prepare(path, edge, scratch=None, cancel=None, status=None, *,
         if scratch is not None:
             lease = Path(scratch) / ('proxy-' + target.name)
             if not lease.exists():
-                try:
-                    os.link(target, lease)
-                except OSError:
+                if os.name == 'nt':
                     shutil.copyfile(target, lease)
+                else:
+                    try:
+                        os.link(target, lease)
+                    except OSError:
+                        shutil.copyfile(target, lease)
             result = str(lease)
         _evict(target.parent, target)
         return result

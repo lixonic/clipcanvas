@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
@@ -269,14 +270,15 @@ class AutoProxyTests(unittest.TestCase):
                     time.sleep(0.02)
                 if proc_pid is not None:
                     mgr.set_playback_active(True)
-                    stop_deadline = time.monotonic() + 2
-                    saw_stopped = False
-                    while time.monotonic() < stop_deadline:
-                        if _proc_state(proc_pid) == 'T':
-                            saw_stopped = True
-                            break
-                        time.sleep(0.02)
-                    self.assertTrue(saw_stopped, 'Playback must SIGSTOP the active proxy encoder')
+                    if hasattr(signal, 'SIGSTOP') and Path('/proc').is_dir():
+                        stop_deadline = time.monotonic() + 2
+                        saw_stopped = False
+                        while time.monotonic() < stop_deadline:
+                            if _proc_state(proc_pid) == 'T':
+                                saw_stopped = True
+                                break
+                            time.sleep(0.02)
+                        self.assertTrue(saw_stopped, 'Playback must SIGSTOP the active proxy encoder')
                     mgr.set_playback_active(False)
 
                 # Pause cancels active build cleanly; Resume restarts.
@@ -553,6 +555,8 @@ class AutoProxyUITests(unittest.TestCase):
                 self.assertEqual(w.preferences.get('preview_quality'), '0')
             finally:
                 w.cleanup()
+                w.pool.shutdown(wait=True)
+                w.frame_pool.shutdown(wait=True)
                 w.destroy()
 
             # Second window honors saved explicit '0' preference instead of overriding it with 'auto'.
@@ -562,6 +566,8 @@ class AutoProxyUITests(unittest.TestCase):
                 self.assertEqual(w2.canvas.preview_edge, 0)
             finally:
                 w2.cleanup()
+                w2.pool.shutdown(wait=True)
+                w2.frame_pool.shutdown(wait=True)
                 w2.destroy()
 
 

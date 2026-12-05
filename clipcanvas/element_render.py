@@ -10,6 +10,7 @@ import math
 from pathlib import Path
 
 from . import animations, visuals
+from .color_grading import filter_path
 
 
 def _frames(items, start, length, fps, cancel=None):
@@ -107,7 +108,7 @@ def append(filters, source, output, item, width, height, fps, length, scratch,
                 stream.write(f'{_fmt(max(0,seconds-.000002))} '+','.join(updates)+';\n')
             previous = changes
     sender = output+'commands'
-    filters.append(f'[{source}]sendcmd=f={commands}[{sender}]')
+    filters.append(f'[{source}]sendcmd=f={filter_path(commands)}[{sender}]')
     current = sender
     if blurred is not None:
         current = output+'soft'

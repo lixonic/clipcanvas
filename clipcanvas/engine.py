@@ -449,10 +449,13 @@ def _caption_cache_lease(cache_key, target):
             return False
         _CAPTION_CACHE.move_to_end(cache_key)
         try:
-            try:
-                os.link(source, target)
-            except OSError:
+            if os.name == 'nt':
                 shutil.copyfile(source, target)
+            else:
+                try:
+                    os.link(source, target)
+                except OSError:
+                    shutil.copyfile(source, target)
             return True
         except OSError:
             return False
@@ -475,10 +478,13 @@ def _caption_cache_store(cache_key, source):
         cached_path = Path(_CAPTION_CACHE_DIR.name) / f'{cache_key}.png'
         try:
             if not cached_path.exists():
-                try:
-                    os.link(source, cached_path)
-                except OSError:
+                if os.name == 'nt':
                     shutil.copyfile(source, cached_path)
+                else:
+                    try:
+                        os.link(source, cached_path)
+                    except OSError:
+                        shutil.copyfile(source, cached_path)
         except OSError:
             return
         _CAPTION_CACHE[cache_key] = (cached_path, size)
@@ -520,7 +526,7 @@ def _word_stream(project, item, scratch, width, height, prefix, soften=False, ca
         visuals.rasterize(project, sprite, path, (width, height))
         if soften:
             visuals.soften(cairo.ImageSurface.create_from_png(str(path))).write_to_png(str(path))
-        sequence += [f"file '{path.as_posix()}'", 'option framerate 1000', f'duration {_fmt(clipped_end - clipped_start)}']
+        sequence += [f"file '{path.name}'", 'option framerate 1000', f'duration {_fmt(clipped_end - clipped_start)}']
         last_path = path
     if last_path is None:
         step = min(steps - 1, max(0, int((ws - item_start) / max(1e-9, step_length))))
@@ -529,8 +535,8 @@ def _word_stream(project, item, scratch, width, height, prefix, soften=False, ca
         visuals.rasterize(project, sprite, last_path, (width, height))
         if soften:
             visuals.soften(cairo.ImageSurface.create_from_png(str(last_path))).write_to_png(str(last_path))
-        sequence += [f"file '{last_path.as_posix()}'", 'option framerate 1000', f'duration {_fmt(max(0.01, we - ws))}']
-    sequence += [f"file '{last_path.as_posix()}'", 'option framerate 1000']
+        sequence += [f"file '{last_path.name}'", 'option framerate 1000', f'duration {_fmt(max(0.01, we - ws))}']
+    sequence += [f"file '{last_path.name}'", 'option framerate 1000']
     target = Path(scratch)/f'{prefix}.ffconcat'
     target.write_text('\n'.join(sequence)+'\n', encoding='utf-8')
     return target
@@ -764,8 +770,8 @@ def _caption_stream(project, scratch, width, height, total, cancel=None, prefix=
         last_path = cached[state_key]
         # The image demuxer's fine timebase retains sub-frame cue boundaries;
         # the main canvas frame rate decides which frame displays each cue.
-        sequence += [f"file '{last_path.as_posix()}'", 'option framerate 1000', f'duration {_fmt(end-begin)}']
-    sequence += [f"file '{last_path.as_posix()}'", 'option framerate 1000']
+        sequence += [f"file '{last_path.name}'", 'option framerate 1000', f'duration {_fmt(end-begin)}']
+    sequence += [f"file '{last_path.name}'", 'option framerate 1000']
     sequence_path = Path(scratch)/f'{prefix}.ffconcat'
     sequence_path.write_text('\n'.join(sequence)+'\n', encoding='utf-8')
     return sequence_path, left, top
