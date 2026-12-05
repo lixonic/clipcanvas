@@ -1,8 +1,8 @@
 # ClipCanvas 0.28.0
 
-A fast desktop video editor for Ubuntu. Pick a canvas, arrange clips, add transitions, captions, color grades, and audio layers, and export cleanly without watermarks.
+A fast desktop video editor for Ubuntu and Windows. Pick a canvas, arrange clips, add transitions, captions, color grades, and audio layers, and export cleanly without watermarks.
 
-> **Platform status:** Native Ubuntu 24.04 app (GTK 3 + FFmpeg). Windows support is planned; no Windows installer is available yet.
+> **Platform status:** Native Ubuntu 24.04 (`.deb`) and Windows 10/11 x64 (`Setup.exe` and portable `.zip`) builds via GTK 3 + FFmpeg.
 
 ![ClipCanvas workspace showing media library, live preview, and timeline](docs/images/editor-workflow-0.9.0.png)
 
@@ -25,6 +25,12 @@ Right-click a timeline video or audio clip and choose **Audio → Remove noise**
 First-time installation fetches standard Ubuntu dependencies (GTK 3, GStreamer, FFmpeg). Automatic captions perform a one-time speech model download.
 
 To uninstall later, use Ubuntu's app manager or run `sudo apt remove clipcanvas`. Your media, projects, and exports remain untouched.
+
+## Install on Windows (Windows 10 / 11 x64)
+
+1. Download the latest `ClipCanvas-<version>-Setup-x64.exe` installer (or the portable `ClipCanvas-<version>-windows-x64.zip`) from [GitHub Actions artifacts](https://github.com/lixonic/clipcanvas/actions) (or Releases).
+2. Run `ClipCanvas-<version>-Setup-x64.exe` (or extract the `.zip` and launch `ClipCanvas.exe`). GTK 3, GStreamer, FFmpeg, bundled Malayalam fonts, and the Magic Fill module are self-contained inside the bundle—no separate dependencies are needed.
+3. `.clip` and `.clipcanvas` project files associate with ClipCanvas automatically when installed via the setup wizard. To uninstall, use Windows **Settings → Apps**.
 
 ---
 
@@ -88,14 +94,20 @@ To uninstall later, use Ubuntu's app manager or run `sudo apt remove clipcanvas`
 
 ## Run or Build from Source
 
-ClipCanvas uses Ubuntu's system Python (`/usr/bin/python3`) with GTK 3, GStreamer, and FFmpeg (see [`CONTRIBUTING.md`](CONTRIBUTING.md) for the exact `apt` dependency list and test instructions).
+On Ubuntu, ClipCanvas uses the system Python (`/usr/bin/python3`) with GTK 3, GStreamer, and FFmpeg (see [`CONTRIBUTING.md`](CONTRIBUTING.md) for the exact `apt` dependency list and test instructions).
 
 ```sh
-# Run directly from the repository
+# Run directly from the repository (Ubuntu)
 /usr/bin/python3 -m clipcanvas
 
 # Build a .deb installer and source archive (no sudo required)
 /usr/bin/python3 build_deb.py --output-dir ./dist
+```
+
+On Windows, build a standalone bundle and Inno Setup installer from an **MSYS2 UCRT64** shell (with `mingw-w64-ucrt-x86_64-{python,python-gobject,python-cairo,gtk3,librsvg,webp-pixbuf-loader,gstreamer,gst-plugins-base,gst-plugins-good,gst-plugins-bad,gst-libav,ffmpeg,gcc,adwaita-icon-theme}` installed):
+
+```sh
+python build_windows.py --output-dir ./dist
 ```
 
 Released under the MIT License ([`LICENSE`](LICENSE)).

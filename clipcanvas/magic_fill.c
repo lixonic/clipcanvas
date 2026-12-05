@@ -14,6 +14,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#define MF_EXPORT __declspec(dllexport)
+#else
+#define MF_EXPORT
+#endif
+
 #define MAX_LEVELS 8
 
 typedef struct {
@@ -170,7 +176,7 @@ static void free_level(Level *lvl) {
     memset(lvl, 0, sizeof(*lvl));
 }
 
-void mf_destroy(void *handle) {
+MF_EXPORT void mf_destroy(void *handle) {
     MagicCtx *ctx = (MagicCtx *)handle;
     if (!ctx) return;
     for (int i = 0; i < ctx->num_levels; i++) {
@@ -184,7 +190,7 @@ void mf_destroy(void *handle) {
     free(ctx);
 }
 
-void *mf_create(int roi_w, int roi_h, int bx, int by, int bw, int bh, int feather, int touch_flags) {
+MF_EXPORT void *mf_create(int roi_w, int roi_h, int bx, int by, int bw, int bh, int feather, int touch_flags) {
     if (roi_w < 8 || roi_h < 8 || bw <= 0 || bh <= 0) return NULL;
     MagicCtx *ctx = (MagicCtx *)calloc(1, sizeof(MagicCtx));
     if (!ctx) return NULL;
@@ -758,7 +764,7 @@ static float estimate_border_motion(
     return mad;
 }
 
-int mf_process_frame(void *handle, const uint8_t *roi_rgb, uint8_t *out_rgba) {
+MF_EXPORT int mf_process_frame(void *handle, const uint8_t *roi_rgb, uint8_t *out_rgba) {
     MagicCtx *ctx = (MagicCtx *)handle;
     if (!ctx || !roi_rgb || !out_rgba) return -1;
 

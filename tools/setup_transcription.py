@@ -6,17 +6,26 @@ environment. This script emits JSON progress/results for the native UI.
 """
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
+import urllib.request
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from clipcanvas import platform_compat
 from clipcanvas.captions import (MODEL_DOWNLOAD_MB, MALAYALAM_MODEL, MALAYALAM_REPO,
                                 MALAYALAM_REVISION, MALAYALAM_TOKENIZER_REPO,
                                 MALAYALAM_TOKENIZER_REVISION)
+
+EMBED_PYTHON_URL = "https://www.python.org/ftp/python/3.12.9/python-3.12.9-embed-amd64.zip"
+GET_PIP_URL = "https://bootstrap.pypa.io/get-pip.py"
 
 FASTER_WHISPER_VERSION = "1.2.1"
 # Faster-whisper 1.2.1's download helper uses the 0.x Hub API. Keep that API
@@ -44,6 +53,72 @@ def atomic_json(path, data):
             os.unlink(temporary)
 
 
+def _windows_speech_python(root, environment):
+    """Provision an MSVC CPython runtime on Windows when running under MSYS2 MinGW."""
+    venv = root / "venv"
+    for candidate in (venv / "Scripts" / "python.exe", venv / "python.exe"):
+        if candidate.is_file():
+            return candidate
+    probe_code = (
+        "import sys; print(sys.executable); "
+        "print(f'{sys.version_info[0]}.{sys.version_info[1]}'); "
+        "print('MSC' in sys.version)"
+    )
+    candidates = [["py", "-3.12"], ["py", "-3.11"], ["py", "-3.10"], ["py", "-3"]]
+    path_python = shutil.which("python")
+    if path_python:
+        candidates.append([path_python])
+    for cmd in candidates:
+        try:
+            res = subprocess.run(
+                cmd + ["-c", probe_code],
+                capture_output=True, text=True, timeout=10,
+                **platform_compat.subprocess_kwargs(),
+            )
+            if res.returncode != 0:
+                continue
+            lines = [line.strip() for line in res.stdout.splitlines() if line.strip()]
+            if len(lines) < 3 or lines[2] != "True":
+                continue
+            major, minor = (int(x) for x in lines[1].split(".")[:2])
+            if (3, 10) <= (major, minor) < (3, 13):
+                emit("progress", fraction=.02, message="Creating a private speech runtime…")
+                subprocess.run([lines[0], "-m", "venv", str(venv)], check=True, env=environment,
+                               **platform_compat.subprocess_kwargs())
+                python = venv / "Scripts" / "python.exe"
+                if python.is_file():
+                    return python
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+
+    emit("progress", fraction=.02, message="Downloading a private speech runtime…")
+    cache_dir = root / "cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    embed_zip = cache_dir / "python-3.12.9-embed-amd64.zip"
+    if not embed_zip.is_file():
+        urllib.request.urlretrieve(EMBED_PYTHON_URL, str(embed_zip))
+    if venv.exists():
+        shutil.rmtree(venv, ignore_errors=True)
+    venv.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(embed_zip) as archive:
+        archive.extractall(venv)
+    pth_file = venv / "python312._pth"
+    if pth_file.is_file():
+        pth_text = pth_file.read_text(encoding="utf-8")
+        if "#import site" in pth_text:
+            pth_text = pth_text.replace("#import site", "import site")
+        elif "import site" not in pth_text:
+            pth_text += "\nimport site\n"
+        pth_file.write_text(pth_text, encoding="utf-8")
+    get_pip = cache_dir / "get-pip.py"
+    if not get_pip.is_file():
+        urllib.request.urlretrieve(GET_PIP_URL, str(get_pip))
+    python = venv / "python.exe"
+    subprocess.run([str(python), str(get_pip)], check=True, env=environment,
+                   **platform_compat.subprocess_kwargs())
+    return python
+
+
 def run_setup(root, model):
     root.mkdir(parents=True, exist_ok=True)
     environment = os.environ.copy()
@@ -54,17 +129,22 @@ def run_setup(root, model):
     environment.pop("HF_HUB_OFFLINE", None)
     environment.pop("TRANSFORMERS_OFFLINE", None)
     venv = root / "venv"
-    python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-    if not python.is_file():
-        emit("progress", fraction=.02, message="Creating a private speech runtime…")
-        subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True, env=environment)
+    if os.name == "nt" and "mingw" in sysconfig.get_platform().lower():
+        python = _windows_speech_python(root, environment)
+    else:
+        python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        if not python.is_file():
+            emit("progress", fraction=.02, message="Creating a private speech runtime…")
+            subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True, env=environment,
+                           **platform_compat.subprocess_kwargs())
     emit("progress", fraction=.08, message="Installing speech libraries (first setup only)…")
     subprocess.run([str(python), "-m", "pip", "install", "--disable-pip-version-check",
                     "--only-binary=:all:", f"faster-whisper=={FASTER_WHISPER_VERSION}",
                     f"huggingface-hub=={HUGGINGFACE_HUB_VERSION}",
-                    f"av=={PYAV_VERSION}"], check=True, env=environment)
+                    f"av=={PYAV_VERSION}"], check=True, env=environment,
+                   **platform_compat.subprocess_kwargs())
     subprocess.run([str(python), "-I", "-c", "import faster_whisper; import ctranslate2; import onnxruntime"],
-                   check=True, env=environment)
+                   check=True, env=environment, **platform_compat.subprocess_kwargs())
     atomic_json(root / "runtime.json", {"faster_whisper": FASTER_WHISPER_VERSION,
                                        "huggingface_hub": HUGGINGFACE_HUB_VERSION,
                                        "av": PYAV_VERSION,
@@ -93,7 +173,7 @@ def run_setup(root, model):
         arguments = [MALAYALAM_REPO, str(model_path), MALAYALAM_REVISION,
                      MALAYALAM_TOKENIZER_REPO, MALAYALAM_TOKENIZER_REVISION]
     subprocess.run([str(python), "-I", "-u", "-c", worker, *arguments],
-                   check=True, env=environment)
+                   check=True, env=environment, **platform_compat.subprocess_kwargs())
     marker = {"model": model, "device": "cpu", "compute_type": "int8"}
     if model == MALAYALAM_MODEL:
         marker.update(repo=MALAYALAM_REPO, revision=MALAYALAM_REVISION,
@@ -105,10 +185,10 @@ def run_setup(root, model):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--runtime-dir", type=Path, help="Private runtime directory; defaults to the XDG data directory")
+    parser.add_argument("--runtime-dir", type=Path, help="Private runtime directory; defaults to the user data directory")
     parser.add_argument("--model", default="small", choices=MODELS)
     args = parser.parse_args()
-    root = args.runtime_dir or Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "clipcanvas" / "transcription"
+    root = args.runtime_dir or (platform_compat.data_dir() / "transcription")
     try:
         run_setup(root.expanduser().resolve(), args.model)
         return 0

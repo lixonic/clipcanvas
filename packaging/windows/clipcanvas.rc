@@ -1,0 +1,45 @@
+#include <windows.h>
+
+#ifndef CC_VER_MAJOR
+#define CC_VER_MAJOR 0
+#endif
+#ifndef CC_VER_MINOR
+#define CC_VER_MINOR 28
+#endif
+#ifndef CC_VER_PATCH
+#define CC_VER_PATCH 0
+#endif
+#ifndef CC_VER_STR
+#define CC_VER_STR "0.28.0"
+#endif
+
+1 ICON "clipcanvas.ico"
+
+1 VERSIONINFO
+FILEVERSION     CC_VER_MAJOR,CC_VER_MINOR,CC_VER_PATCH,0
+PRODUCTVERSION  CC_VER_MAJOR,CC_VER_MINOR,CC_VER_PATCH,0
+FILEFLAGSMASK   0x3fL
+FILEFLAGS       0x0L
+FILEOS          VOS__WINDOWS32
+FILETYPE        VFT_APP
+FILESUBTYPE     0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "ClipCanvas Contributors"
+            VALUE "FileDescription",  "ClipCanvas Video Editor"
+            VALUE "FileVersion",      CC_VER_STR
+            VALUE "InternalName",     "ClipCanvas"
+            VALUE "LegalCopyright",   "MIT License"
+            VALUE "OriginalFilename", "ClipCanvas.exe"
+            VALUE "ProductName",      "ClipCanvas"
+            VALUE "ProductVersion",   CC_VER_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 0x04B0
+    END
+END

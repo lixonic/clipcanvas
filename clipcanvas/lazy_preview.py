@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 
-from . import animations, audio_effects, engine, model, preview_cache, transition_render
+from . import animations, audio_effects, engine, model, platform_compat, preview_cache, transition_render
 
 RATE = 48000
 CHANNELS = 2
@@ -130,6 +130,7 @@ def _read(arguments, scratch, cancel, block, on_launch=None, filter_threads=1):
         process = subprocess.Popen(
             [binary, '-nostdin', '-v', 'error', '-filter_complex_threads', str(max(1, int(filter_threads)))] + arguments,
             stdout=subprocess.PIPE, stderr=log, stdin=subprocess.DEVNULL, env=env,
+            **platform_compat.subprocess_kwargs(),
         )
         if on_launch is not None:
             on_launch()

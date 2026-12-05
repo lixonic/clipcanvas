@@ -27,7 +27,7 @@ import time
 
 from .model import adapt_frame_rate, clip_duration, media_items, project_duration, timeline, validate_project, is_card, is_image, is_still
 from . import watermark
-from . import audio_effects, transitions, color_grading
+from . import audio_effects, transitions, color_grading, platform_compat
 
 
 class RenderError(RuntimeError):
@@ -45,32 +45,40 @@ def _tool(name):
     override = os.environ.get("CLIPCANVAS_" + name.upper())
     if override:
         candidates.append((override, None))
-    native = Path("/usr/bin") / name
-    if native.is_file():
-        candidates.append((str(native), None))
+    exe_name = f"{name}.exe" if os.name == "nt" else name
+    for folder in platform_compat.bundled_bin_dirs():
+        bundled = folder / exe_name
+        if bundled.is_file():
+            candidates.append((str(bundled), None))
+    if os.name != "nt":
+        native = Path("/usr/bin") / name
+        if native.is_file():
+            candidates.append((str(native), None))
     found = shutil.which(name)
     if found:
         candidates.append((found, None))
-    if name == "ffprobe":
-        found = shutil.which("ffmpeg.ffprobe")
-        if found:
-            candidates.append((found, None))
-    # The installed FFmpeg content snap also works without launching snap-confine.
-    snap_root = Path("/snap/ffmpeg-2404/current")
-    snap_binary = snap_root / "usr/bin" / name
-    if snap_binary.is_file():
-        env = os.environ.copy()
-        env["LD_LIBRARY_PATH"] = str(snap_root / "usr/lib/x86_64-linux-gnu")
-        candidates.append((str(snap_binary), env))
+    if os.name != "nt":
+        if name == "ffprobe":
+            found = shutil.which("ffmpeg.ffprobe")
+            if found:
+                candidates.append((found, None))
+        # The installed FFmpeg content snap also works without launching snap-confine.
+        snap_root = Path("/snap/ffmpeg-2404/current")
+        snap_binary = snap_root / "usr/bin" / name
+        if snap_binary.is_file():
+            env = os.environ.copy()
+            env["LD_LIBRARY_PATH"] = str(snap_root / "usr/lib/x86_64-linux-gnu")
+            candidates.append((str(snap_binary), env))
     for binary, env in candidates:
         try:
             check = subprocess.run([binary, "-version"], stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, env=env, timeout=5)
+                                   stderr=subprocess.DEVNULL, env=env, timeout=5,
+                                   **platform_compat.subprocess_kwargs())
             if check.returncode == 0:
                 return binary, env
         except (OSError, subprocess.TimeoutExpired):
             continue
-    raise RenderError("FFmpeg is not available. Install the Ubuntu ‘ffmpeg’ package, then reopen ClipCanvas.")
+    raise RenderError("FFmpeg is not available. Reinstall ClipCanvas or install FFmpeg, then reopen ClipCanvas.")
 
 
 def _fraction(value):
@@ -115,7 +123,7 @@ def _probe_cached(path, size, mtime):
     try:
         result = subprocess.run([binary, "-v", "error", "-show_format", "-show_streams",
                                  "-of", "json", path], capture_output=True, text=True,
-                                env=env, timeout=30)
+                                env=env, timeout=30, **platform_compat.subprocess_kwargs())
     except subprocess.TimeoutExpired as error:
         raise RenderError(f"Reading this file took too long: {Path(path).name}") from error
     if result.returncode:
@@ -357,13 +365,14 @@ def _execute(arguments, seconds, progress, cancel, log_path, *, background=False
     if cancel is not None and cancel.is_set():
         raise RenderCancelled("Export cancelled.")
     command = [binary] + arguments
-    nice = shutil.which('nice') if background else None
+    nice = shutil.which('nice') if (background and os.name != 'nt') else None
     if nice:command = [nice, '-n', '10'] + command
     use_group = bool(on_process and os.name == 'posix')
     with open(log_path, "wb") as log:
         process = subprocess.Popen(command, stdout=subprocess.PIPE,
                                    stderr=log, stdin=subprocess.DEVNULL, env=env,
-                                   start_new_session=use_group)
+                                   start_new_session=use_group,
+                                   **platform_compat.subprocess_kwargs(background=background))
         process._clipcanvas_group = use_group
         if on_process is not None:
             on_process(process)
@@ -1455,7 +1464,8 @@ def live_stream(project, start=0, cancel=None, preview_edge=640, status=None, *,
                       else preview_cache.PreviewWarmup(warmup_targets if warmup else [], None, cancel))
         with warmup_ctx, open(Path(scratch)/'ffmpeg.log', 'wb') as log:
             process = subprocess.Popen(arguments, stdout=subprocess.PIPE, stderr=log,
-                                       stdin=subprocess.DEVNULL, env=env)
+                                       stdin=subprocess.DEVNULL, env=env,
+                                       **platform_compat.subprocess_kwargs())
             # Reading stdout can block before the first frame or on damaged
             # media. A watcher also cancels those cases without waiting for data.
             finished = threading.Event()
@@ -1522,7 +1532,8 @@ def _probe_vaapi(device, width, height, fps, quality, speed, cancel=None, timeou
                     '-i', f'color=black:s={width}x{height}:r={_fmt(fps)}',
                     '-vf', 'format=nv12,hwupload', '-frames:v', '2'] +
                     _vaapi_encoding(quality, speed) + ['-an', str(output)],
-                    stdout=subprocess.DEVNULL, stderr=log, stdin=subprocess.DEVNULL, env=env)
+                    stdout=subprocess.DEVNULL, stderr=log, stdin=subprocess.DEVNULL, env=env,
+                    **platform_compat.subprocess_kwargs())
             except OSError:
                 return False
             deadline = time.monotonic()+timeout
@@ -1551,6 +1562,69 @@ def _vaapi_device(width, height, fps, quality, speed, cancel=None):
         if (device.is_char_device() and os.access(device, os.R_OK | os.W_OK)
                 and _probe_vaapi(device, width, height, fps, quality, speed, cancel)):
             return device
+    return None
+
+
+def _windows_hw_encoding(encoder, quality, speed):
+    """Return FFmpeg H.264 encoder options for NVENC, QuickSync, or AMF."""
+    q = {'master': '16', 'high': '20', 'smaller': '25'}[quality]
+    if encoder == 'h264_nvenc':
+        preset = {'fast': 'p1', 'balanced': 'p4', 'compact': 'p6'}[speed]
+        return ['-c:v', 'h264_nvenc', '-preset', preset, '-rc', 'vbr', '-cq', q, '-b:v', '0', '-pix_fmt', 'yuv420p']
+    if encoder == 'h264_qsv':
+        preset = {'fast': 'veryfast', 'balanced': 'medium', 'compact': 'slow'}[speed]
+        return ['-c:v', 'h264_qsv', '-preset', preset, '-global_quality', q, '-pix_fmt', 'nv12']
+    if encoder == 'h264_amf':
+        usage = {'fast': 'speed', 'balanced': 'balanced', 'compact': 'quality'}[speed]
+        return ['-c:v', 'h264_amf', '-quality', usage, '-rc', 'cqp', '-qp_i', q, '-qp_p', q, '-pix_fmt', 'yuv420p']
+    raise RenderError(f'Unsupported Windows encoder: {encoder}')
+
+
+def _probe_windows_encoder(encoder, width, height, fps, quality, speed, cancel=None, timeout=4.0):
+    """Verify a Windows hardware H.264 encoder actually works on this machine."""
+    if cancel is not None and cancel.is_set():
+        raise RenderCancelled('Export cancelled.')
+    binary, env = _tool('ffmpeg')
+    with tempfile.TemporaryDirectory(prefix='clipcanvas-hardware-probe-') as scratch:
+        output = Path(scratch) / 'probe.mp4'
+        with (Path(scratch) / 'probe.log').open('wb') as log:
+            try:
+                process = subprocess.Popen(
+                    [binary, '-nostdin', '-hide_banner', '-loglevel', 'error',
+                     '-y', '-filter_threads', '1', '-f', 'lavfi',
+                     '-i', f'color=black:s={width}x{height}:r={_fmt(fps)}',
+                     '-frames:v', '2'] +
+                    _windows_hw_encoding(encoder, quality, speed) + ['-an', str(output)],
+                    stdout=subprocess.DEVNULL, stderr=log, stdin=subprocess.DEVNULL, env=env,
+                    **platform_compat.subprocess_kwargs(),
+                )
+            except OSError:
+                return False
+            deadline = time.monotonic() + timeout
+            try:
+                while process.poll() is None:
+                    if cancel is not None and cancel.is_set():
+                        raise RenderCancelled('Export cancelled.')
+                    if time.monotonic() >= deadline:
+                        return False
+                    if cancel is not None:
+                        cancel.wait(.025)
+                    else:
+                        time.sleep(.025)
+                if cancel is not None and cancel.is_set():
+                    raise RenderCancelled('Export cancelled.')
+                return process.returncode == 0 and output.is_file() and output.stat().st_size > 0
+            finally:
+                _stop(process, immediate=True)
+
+
+def _windows_hw_encoder(width, height, fps, quality, speed, cancel=None):
+    """Select the first working Windows hardware H.264 encoder, or ``None``."""
+    for encoder in ('h264_nvenc', 'h264_qsv', 'h264_amf'):
+        if cancel is not None and cancel.is_set():
+            raise RenderCancelled('Export cancelled.')
+        if _probe_windows_encoder(encoder, width, height, fps, quality, speed, cancel):
+            return encoder
     return None
 
 
@@ -1617,13 +1691,22 @@ def render(project, output, preview=False, progress=None, cancel=None, quality="
             input_args, graph, seconds = _graph(project, preview, scratch=scratch, cancel=cancel, preview_edge=render_preview_edge)
             graph_path = Path(scratch) / "filters.txt"
             graph_path.write_text(graph, encoding="utf-8")
-            device = None
+            attempts = [None]
             if encoding == 'auto' and not preview and not lossless:
                 if progress:
                     progress(0.0, 'Testing graphics hardware…')
-                device = _vaapi_device(project['width'], project['height'], project['fps'], quality, speed, cancel)
-                if device is None and progress:
-                    progress(0.0, 'Graphics encoding unavailable. Using software…')
+                if os.name == 'nt':
+                    hw_encoder = _windows_hw_encoder(project['width'], project['height'], project['fps'], quality, speed, cancel)
+                    if hw_encoder is not None:
+                        attempts = [('windows', hw_encoder), None]
+                    elif progress:
+                        progress(0.0, 'Graphics encoding unavailable. Using software…')
+                else:
+                    device = _vaapi_device(project['width'], project['height'], project['fps'], quality, speed, cancel)
+                    if device is not None:
+                        attempts = [('vaapi', device), None]
+                    elif progress:
+                        progress(0.0, 'Graphics encoding unavailable. Using software…')
             if lossless:
                 software_encoding = ['-c:v', 'ffv1', '-level', '3', '-g', '1', '-slicecrc', '1',
                             '-pix_fmt', 'yuv420p', '-c:a', 'pcm_f32le']
@@ -1632,22 +1715,27 @@ def render(project, output, preview=False, progress=None, cancel=None, quality="
                 software_encoding = ['-c:v', 'libx264', '-preset', 'ultrafast' if preview else EXPORT_PRESETS[speed],
                             '-crf', crf, '-pix_fmt', 'yuv420p', '-c:a', 'aac',
                             '-b:a', '192k' if preview else '320k', '-movflags', '+faststart']
-            for active_device in ((device, None) if device is not None else (None,)):
+            for hw in attempts:
                 selected_graph = graph_path
                 video_label = '[outvideo]'
                 device_args = []
                 selected_encoding = software_encoding
-                if active_device is not None:
-                    # Only the final composed frames move to the GPU. The same
-                    # original-source composition/audio graph is reused on retry.
-                    selected_graph = Path(scratch)/'filters-hardware.txt'
-                    selected_graph.write_text(graph+';\n[outvideo]format=nv12,hwupload[hardwarevideo]', encoding='utf-8')
-                    video_label = '[hardwarevideo]'
-                    device_args = ['-vaapi_device', str(active_device)]
-                    selected_encoding = _vaapi_encoding(quality, speed) + [
-                        '-c:a', 'aac', '-b:a', '320k', '-movflags', '+faststart']
+                if hw is not None:
+                    hw_kind, hw_target = hw
+                    if hw_kind == 'vaapi':
+                        # Only the final composed frames move to the GPU. The same
+                        # original-source composition/audio graph is reused on retry.
+                        selected_graph = Path(scratch)/'filters-hardware.txt'
+                        selected_graph.write_text(graph+';\n[outvideo]format=nv12,hwupload[hardwarevideo]', encoding='utf-8')
+                        video_label = '[hardwarevideo]'
+                        device_args = ['-vaapi_device', str(hw_target)]
+                        selected_encoding = _vaapi_encoding(quality, speed) + [
+                            '-c:a', 'aac', '-b:a', '320k', '-movflags', '+faststart']
+                    else:
+                        selected_encoding = _windows_hw_encoding(hw_target, quality, speed) + [
+                            '-c:a', 'aac', '-b:a', '320k', '-movflags', '+faststart']
                 message = ('Rendering preview…' if preview else
-                           'Rendering with graphics hardware…' if active_device is not None else
+                           'Rendering with graphics hardware…' if hw is not None else
                            'Rendering with software…')
                 if progress:
                     progress(0.0, message)
@@ -1660,12 +1748,12 @@ def render(project, output, preview=False, progress=None, cancel=None, quality="
                              "-threads", str(min(4, os.cpu_count() or 2)), "-ar", "48000", "-ac", "2", "-t", _fmt(seconds),
                              "-max_muxing_queue_size", "2048", "-progress", "pipe:1", "-stats_period", "0.2", temporary]
                 try:
-                    _execute(arguments, seconds, report, cancel, Path(scratch)/('hardware.log' if active_device is not None else 'ffmpeg.log'))
+                    _execute(arguments, seconds, report, cancel, Path(scratch)/('hardware.log' if hw is not None else 'ffmpeg.log'))
                     break
                 except RenderCancelled:
                     raise
                 except RenderError:
-                    if active_device is None:
+                    if hw is None:
                         raise
                     if cancel is not None and cancel.is_set():
                         raise RenderCancelled('Export cancelled.') from None
@@ -1838,7 +1926,8 @@ def thumbnail(path, output, at=0, width=320, height=180, watermark_region=None,
                                      "-ss", _fmt(at), "-i", str(Path(path).resolve()), "-map", f"0:{meta['video_index']}",
                                      "-frames:v", "1", "-vf", ",".join(repair + [f"scale=trunc(iw*sar/2)*2:ih,setsar=1,scale={int(width)}:{int(height)}:force_original_aspect_ratio=decrease,setsar=1"]),
                                      "-threads", "1", "-update", "1", str(output)],
-                                    capture_output=True, text=True, env=env, timeout=30)
+                                    capture_output=True, text=True, env=env, timeout=30,
+                                    **platform_compat.subprocess_kwargs())
         if result.returncode or not output.is_file():
             raise RenderError(f"Could not create the thumbnail: {result.stderr[-600:]}")
         return str(output)
@@ -1869,7 +1958,8 @@ def waveform(path, max_points=None, cancel=None):
     process = subprocess.Popen([binary, '-nostdin', '-hide_banner', '-loglevel', 'error', '-threads', '1',
         '-i', str(Path(path).resolve()), '-map', f"0:{meta['audio_index']}",
         '-ar', str(rate), '-ac', str(channels), '-f', 'f32le', 'pipe:1'],
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=env)
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=env,
+        **platform_compat.subprocess_kwargs())
     finished = threading.Event(); timed_out = threading.Event()
     deadline = time.monotonic()+300
     def watch():

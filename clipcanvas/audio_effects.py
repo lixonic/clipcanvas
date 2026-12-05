@@ -6,10 +6,8 @@ from pathlib import Path
 def noise_filters(item):
     if not item.get('remove_noise'):
         return []
-    # Escape the model path for the AVOption parser and then the filtergraph parser.
-    path = str(Path(__file__).with_name('models') / 'sh.rnnn')
-    for special in ("\\':", "\\'[],;"):
-        path = ''.join('\\' + c if c in special else c for c in path)
+    from .color_grading import filter_path
+    path = filter_path(Path(__file__).with_name('models') / 'sh.rnnn')
     return [
         'pan=mono|c0=0.5*c0+0.5*c1', 'aresample=48000',
         f'arnndn=m={path}:mix=0.97', 'highpass=f=70',

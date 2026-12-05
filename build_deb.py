@@ -38,7 +38,7 @@ def build_package(output: Path) -> Path:
     with tempfile.TemporaryDirectory(prefix="clipcanvas-deb-", dir=PROJECT.parent) as temporary:
         staging = Path(temporary)
         for source in sorted((PROJECT / "clipcanvas").rglob("*")):
-            if not source.is_file() or "__pycache__" in source.parts or source.suffix == ".pyc":
+            if not source.is_file() or "__pycache__" in source.parts or source.suffix in (".pyc", ".dll"):
                 continue
             relative = source.relative_to(PROJECT)
             copy_file(source, staging / "usr/share/clipcanvas" / relative)

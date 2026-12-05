@@ -13,6 +13,8 @@ import subprocess
 import tempfile
 import wave
 
+from . import platform_compat
+
 PRESETS = (('none', 'None'), ('pop', 'Pop'), ('crisp_pop', 'Crisp pop'),
            ('click', 'Click'), ('whoosh', 'Whoosh'), ('file', 'Choose audio file…'))
 RATE = 48000
@@ -24,8 +26,7 @@ def generate(preset, path=None):
     """Return a deterministic stereo PCM WAV, optionally at a requested path."""
     if preset not in DURATIONS:
         raise ValueError('Choose Pop, Crisp pop, Click or Whoosh.')
-    target = Path(path) if path is not None else Path(os.environ.get(
-        'XDG_CACHE_HOME', Path.home() / '.cache')) / 'clipcanvas' / 'sound-effects' / f'{preset}-v{SYNTH_VERSION}.wav'
+    target = Path(path) if path is not None else platform_compat.cache_dir() / 'sound-effects' / f'{preset}-v{SYNTH_VERSION}.wav'
     if path is None and target.is_file():
         return target
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -85,14 +86,17 @@ def resolve(config, directory=None):
 
 
 def duration(path):
-    """Read WAV duration directly; other local formats use the installed ffprobe."""
+    """Read WAV duration directly; other formats use the installed ffprobe."""
     try:
         with wave.open(str(path), 'rb') as audio:
             return audio.getnframes() / audio.getframerate()
     except (wave.Error, EOFError):
-        result = subprocess.run(['ffprobe', '-v', 'error', '-show_entries',
+        from . import engine
+        binary, env = engine._tool('ffprobe')
+        result = subprocess.run([binary, '-v', 'error', '-show_entries',
                                  'format=duration', '-of', 'default=nw=1:nk=1', str(path)],
-                                capture_output=True, text=True, timeout=15)
+                                capture_output=True, text=True, env=env, timeout=15,
+                                **platform_compat.subprocess_kwargs())
         if result.returncode:
             raise ValueError('This sound file could not be opened.')
         try:

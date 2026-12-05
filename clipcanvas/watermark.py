@@ -2,10 +2,13 @@
 from functools import lru_cache
 from math import isfinite, sqrt
 from operator import mul
+import os
 from pathlib import Path
 from statistics import median
 import subprocess
 import tempfile
+
+from . import platform_compat
 
 
 # Template, side in pixels, short edge of the source, bottom-right offsets.
@@ -522,7 +525,8 @@ def _decode_corner_frame(binary, env, clip, info, existing, scratch, edge, at):
         '-threads', '1', '-i', clip['path'], '-map', f"0:{info['video_index']}",
         '-vf', vf, '-frames:v', '1',
         '-threads', '1', '-pix_fmt', 'gray', '-f', 'rawvideo', 'pipe:1'
-    ], capture_output=True, env=env, timeout=20, check=True)
+    ], capture_output=True, env=env, timeout=20, check=True,
+        **platform_compat.subprocess_kwargs())
     return result.stdout if len(result.stdout) == edge * edge else None
 
 
@@ -547,7 +551,8 @@ def _track_sparkle(binary, env, clip, info, existing, scratch, edge, seed_t, nam
         binary, '-nostdin', '-v', 'error', '-ss', str(seed_t), '-t', str(span),
         '-threads', '1', '-i', clip['path'], '-map', f"0:{info['video_index']}",
         '-vf', vf, '-threads', '1', '-pix_fmt', 'gray', '-f', 'rawvideo', 'pipe:1'
-    ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+    ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
+        **platform_compat.subprocess_kwargs())
     try:
         cx, cy = edge - seed_ox, edge - seed_oy
         locked = True
@@ -628,7 +633,8 @@ def _track_sparkle(binary, env, clip, info, existing, scratch, edge, seed_t, nam
                 binary, '-nostdin', '-v', 'error', '-ss', str(chunk_start), '-t', str(chunk_end - chunk_start),
                 '-threads', '1', '-i', clip['path'], '-map', f"0:{info['video_index']}",
                 '-vf', chunk_vf, '-threads', '1', '-pix_fmt', 'gray', '-f', 'rawvideo', 'pipe:1'
-            ], capture_output=True, env=env, timeout=30, check=True)
+            ], capture_output=True, env=env, timeout=30, check=True,
+                **platform_compat.subprocess_kwargs())
             data = result.stdout
             count_frames = len(data) // frame_size
             if count_frames == 0:
@@ -890,8 +896,11 @@ def _magic_roi_params(region, width, height, feather=None):
 
 
 def magic_cache_dir():
-    import os
-    return Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache')) / 'clipcanvas/magic-fill-v1'
+    return platform_compat.cache_dir() / 'magic-fill-v1'
+
+
+def _magic_lib_filename():
+    return '_magic_fill.dll' if os.name == 'nt' else '_magic_fill.so'
 
 
 def _prune_magic_cache(max_files=128, max_bytes=1024 * 1024 * 1024):
@@ -954,7 +963,8 @@ def _load_magic_lib():
         import os
         import shutil
         _magic_lib_loaded = True
-        bundled = Path(__file__).with_name('_magic_fill.so')
+        lib_name = _magic_lib_filename()
+        bundled = Path(__file__).with_name(lib_name)
         if bundled.is_file():
             try:
                 _magic_lib_handle = _bind_magic_lib(ctypes.CDLL(str(bundled)))
@@ -962,7 +972,7 @@ def _load_magic_lib():
             except OSError:
                 pass
         source = Path(__file__).with_name('magic_fill.c')
-        cached = magic_cache_dir() / '_magic_fill.so'
+        cached = magic_cache_dir() / lib_name
         if cached.is_file() and (not source.is_file() or cached.stat().st_mtime_ns >= source.stat().st_mtime_ns):
             try:
                 _magic_lib_handle = _bind_magic_lib(ctypes.CDLL(str(cached)))
@@ -974,13 +984,19 @@ def _load_magic_lib():
             try:
                 folder = magic_cache_dir()
                 folder.mkdir(parents=True, exist_ok=True)
-                fd, tmp_name = tempfile.mkstemp(prefix='.magic-fill-', suffix='.so', dir=folder)
+                suffix = '.dll' if os.name == 'nt' else '.so'
+                fd, tmp_name = tempfile.mkstemp(prefix='.magic-fill-', suffix=suffix, dir=folder)
                 os.close(fd)
                 tmp_path = Path(tmp_name)
                 try:
+                    compile_cmd = [cc, '-O3', '-ffast-math']
+                    if os.name != 'nt':
+                        compile_cmd.append('-fPIC')
+                    compile_cmd.extend(['-shared', '-o', str(tmp_path), str(source), '-lm'])
                     subprocess.run(
-                        [cc, '-O3', '-ffast-math', '-fPIC', '-shared', '-o', str(tmp_path), str(source), '-lm'],
+                        compile_cmd,
                         capture_output=True, timeout=60, check=True,
+                        **platform_compat.subprocess_kwargs(),
                     )
                     os.replace(tmp_path, cached)
                     _magic_lib_handle = _bind_magic_lib(ctypes.CDLL(str(cached)))
@@ -1043,7 +1059,8 @@ def preview_magic_frame(path, region, at=0.0, metadata=None, feather=None):
         '-map', f"0:{meta['video_index']}",
         '-vf', f'crop={roi_w}:{roi_h}:{rx0}:{ry0}:exact=1',
         '-frames:v', '1', '-threads', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1',
-    ], capture_output=True, env=env, timeout=30, check=True)
+    ], capture_output=True, env=env, timeout=30, check=True,
+        **platform_compat.subprocess_kwargs())
     if len(result.stdout) != roi_w * roi_h * 3:
         raise ValueError('Could not decode the source frame for Magic Fill preview.')
 
@@ -1174,8 +1191,10 @@ def bake_magic_region(path, region, bake_start=0.0, bake_end=None, metadata=None
     try:
         if cancel is not None and cancel.is_set():
             raise engine.RenderCancelled('Magic Fill baking cancelled.')
-        dec = subprocess.Popen(dec_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
-        enc = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+        dec = subprocess.Popen(dec_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+                               **platform_compat.subprocess_kwargs())
+        enc = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+                               **platform_compat.subprocess_kwargs())
         if progress is not None:
             progress(0, expected_frames)
         while done < expected_frames:
@@ -1512,7 +1531,8 @@ def solve_magic_region(path, region, at=0.0, metadata=None, feather=None):
         '-map', f"0:{meta['video_index']}",
         '-vf', f'crop={roi_w}:{roi_h}:{rx0}:{ry0}:exact=1',
         '-frames:v', '1', '-threads', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1',
-    ], capture_output=True, env=env, timeout=30, check=True)
+    ], capture_output=True, env=env, timeout=30, check=True,
+        **platform_compat.subprocess_kwargs())
 
     if len(result.stdout) != roi_w * roi_h * 3:
         raise ValueError('Could not decode the source frame for Magic Fill.')

@@ -18,7 +18,7 @@ import subprocess
 import sys
 import time
 
-from . import sound_effects
+from . import platform_compat, sound_effects
 
 RATE = 48000
 CHANNELS = 2
@@ -55,7 +55,7 @@ def _decode(source, target, frames, cancel):
                                     '-c:a', 'pcm_f32le', '-ar', str(RATE), '-ac', str(CHANNELS),
                                     '-threads', '1', '-f', 'f32le', str(target)],
                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                   stderr=log, env=env)
+                                   stderr=log, env=env, **platform_compat.subprocess_kwargs())
         try:
             while process.poll() is None:
                 _cancelled(cancel)

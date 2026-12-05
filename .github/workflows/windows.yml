@@ -1,0 +1,159 @@
+name: Windows checks and installer
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    name: Test and build on Windows x64 (MSYS2 UCRT64)
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up MSYS2 UCRT64 with GTK 3, GStreamer, FFmpeg, and MinGW GCC
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-gobject
+            mingw-w64-ucrt-x86_64-python-cairo
+            mingw-w64-ucrt-x86_64-gtk3
+            mingw-w64-ucrt-x86_64-librsvg
+            mingw-w64-ucrt-x86_64-webp-pixbuf-loader
+            mingw-w64-ucrt-x86_64-gstreamer
+            mingw-w64-ucrt-x86_64-gst-plugins-base
+            mingw-w64-ucrt-x86_64-gst-plugins-good
+            mingw-w64-ucrt-x86_64-gst-plugins-bad
+            mingw-w64-ucrt-x86_64-gst-libav
+            mingw-w64-ucrt-x86_64-ffmpeg
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-adwaita-icon-theme
+
+      - name: Check Python syntax and compile Magic Fill DLL
+        run: |
+          python -m compileall -q clipcanvas tools tests build_windows.py
+          gcc -O3 -ffast-math -shared -o clipcanvas/_magic_fill.dll clipcanvas/magic_fill.c -lm
+
+      - name: Run Windows core and rendering tests
+        run: |
+          PYTHONPATH=tests:. python -m unittest \
+            test_platform_windows \
+            test_model \
+            test_engine \
+            test_wav \
+            test_watermark \
+            test_workflow \
+            test_captions \
+            test_images \
+            test_crop \
+            test_color_grading \
+            test_effects_project \
+            test_auto_proxy \
+            test_caption_highlights \
+            -v
+
+      - name: Build Windows portable bundle and Inno Setup installer
+        run: |
+          python build_windows.py --output-dir dist
+
+      - name: Smoke test standalone bundle without MSYS2 on PATH
+        shell: pwsh
+        run: |
+          $bundle = Get-ChildItem -Directory dist/ClipCanvas-*-windows-x64 | Select-Object -First 1
+          if (-not $bundle) { throw "Staged Windows bundle not found in dist/" }
+          $root = $bundle.FullName
+          $env:PATH = "$root\bin;$env:SystemRoot\System32;$env:SystemRoot"
+          $env:CLIPCANVAS_ROOT = $root
+          $env:CLIPCANVAS_BIN_DIR = "$root\bin"
+          $env:PYTHONPATH = $root
+          $env:PYTHONUTF8 = "1"
+          $env:GI_TYPELIB_PATH = "$root\lib\girepository-1.0"
+          $env:GTK_DATA_PREFIX = $root
+          $env:GTK_EXE_PREFIX = $root
+          $env:GDK_PIXBUF_MODULE_FILE = "$root\lib\gdk-pixbuf-2.0\2.10.0\loaders.cache"
+          $env:GST_PLUGIN_PATH = "$root\lib\gstreamer-1.0"
+          $env:GST_PLUGIN_SYSTEM_PATH = "$root\lib\gstreamer-1.0"
+          $env:GST_PLUGIN_SCANNER = "$root\libexec\gstreamer-1.0\gst-plugin-scanner.exe"
+          $env:FONTCONFIG_PATH = "$root\etc\fonts"
+          $env:XDG_DATA_DIRS = "$root\share"
+
+          & "$root\bin\python.exe" -c @"
+          import tempfile
+          from pathlib import Path
+          import gi
+          gi.require_version('Gtk', '3.0')
+          gi.require_version('GdkPixbuf', '2.0')
+          gi.require_version('PangoCairo', '1.0')
+          gi.require_version('Gst', '1.0')
+          from gi.repository import Gtk, GdkPixbuf, PangoCairo, Gst
+          Gst.init(None)
+          for plugin in ('playbin', 'appsink', 'appsrc', 'matroskademux', 'audioconvert', 'audioresample', 'volume'):
+              assert Gst.ElementFactory.find(plugin) is not None, f'Missing GStreamer element: {plugin}'
+          from clipcanvas import bundled_fonts, engine, model, watermark
+          assert bundled_fonts.register(), 'Bundled Malayalam font registration failed'
+          ffmpeg_bin, _ = engine._tool('ffmpeg')
+          ffprobe_bin, _ = engine._tool('ffprobe')
+          assert Path(ffmpeg_bin).is_relative_to(Path(r'$root')), ffmpeg_bin
+          assert Path(ffprobe_bin).is_relative_to(Path(r'$root')), ffprobe_bin
+          assert watermark._load_magic_lib() is not None, 'Bundled _magic_fill.dll failed to load'
+          with tempfile.TemporaryDirectory() as d:
+              proj = model.new_project(320, 180)
+              proj['clips'] = [model.new_card('#224466', 0.5)]
+              out = Path(d) / 'smoke.mp4'
+              engine.render(proj, out)
+              assert out.is_file() and out.stat().st_size > 0
+          print('Standalone Windows bundle smoke test PASSED')
+          "@
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify checksums
+        shell: pwsh
+        run: |
+          Push-Location dist
+          $sumFile = Get-ChildItem *-windows-SHA256SUMS.txt | Select-Object -First 1
+          foreach ($line in Get-Content $sumFile) {
+              if (-not $line.Trim()) { continue }
+              $parts = $line -split '\s+', 2
+              $expected = $parts[0].ToUpperInvariant()
+              $file = $parts[1].Trim()
+              $actual = (Get-FileHash -Algorithm SHA256 $file).Hash.ToUpperInvariant()
+              if ($actual -ne $expected) {
+                  throw "Checksum mismatch for ${file}: expected $expected, got $actual"
+              }
+              Write-Host "OK: $file"
+          }
+          Pop-Location
+
+      - name: Upload Windows installer and portable ZIP
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clipcanvas-windows-${{ github.sha }}
+          path: |
+            dist/*-Setup-x64.exe
+            dist/*-windows-x64.zip
+            dist/*-windows-SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

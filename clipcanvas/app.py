@@ -13,7 +13,6 @@ import subprocess
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import unquote, urlparse
 
 import gi
 gi.require_version('Gtk', '3.0')
@@ -23,7 +22,7 @@ from gi.repository import Gtk, Gdk, GdkPixbuf, GLib, Pango, PangoCairo
 import cairo
 
 from . import watermark
-from . import model, engine, preview_cache, storage, track_layout, audio_effects, workflow, transitions, visuals, color_grading
+from . import model, engine, preview_cache, storage, track_layout, audio_effects, workflow, transitions, visuals, color_grading, platform_compat
 from .preferences import Preferences
 from . import __version__
 from .player import VideoCanvas
@@ -939,7 +938,14 @@ class Timeline(Gtk.DrawingArea):
 class ClipCanvasWindow(Gtk.Window):
     def __init__(self,recovery_dir=None,preferences_dir=None):
         super().__init__(title='ClipCanvas')
-        self.set_wmclass('clipcanvas','ClipCanvas')
+        if os.name != 'nt':
+            self.set_wmclass('clipcanvas','ClipCanvas')
+        icon_path = platform_compat.app_icon_path()
+        if icon_path is not None:
+            try:
+                self.set_icon_from_file(str(icon_path))
+            except Exception:
+                pass
         self.set_default_size(1380,900);self.set_position(Gtk.WindowPosition.CENTER)
         self.get_style_context().add_class('clipcanvas')
         self.project=model.new_project();self.project_path=None;self.saved=json.dumps(self.project,sort_keys=True)
@@ -2856,7 +2862,7 @@ class ClipCanvasWindow(Gtk.Window):
 
     def drop_files(self,w,context,x,y,data,info,timestamp):
         if self.busy:Gtk.drag_finish(context,False,False,timestamp);return
-        paths=[unquote(urlparse(uri).path) for uri in data.get_uris() if urlparse(uri).scheme=='file']
+        paths=[path for uri in data.get_uris() if (path := platform_compat.uri_to_path(uri))]
         Gtk.drag_finish(context,bool(paths),False,timestamp)
         if paths:self.import_paths(paths,None)
 
@@ -3270,7 +3276,7 @@ class ClipCanvasWindow(Gtk.Window):
         dialog=Gtk.MessageDialog(transient_for=self,modal=True,message_type=Gtk.MessageType.INFO,buttons=Gtk.ButtonsType.NONE,text='Your video is ready')
         dialog.format_secondary_text(path);dialog.add_button('Close',Gtk.ResponseType.CLOSE);dialog.add_button('Open video',Gtk.ResponseType.OK)
         response=dialog.run();dialog.destroy()
-        if response==Gtk.ResponseType.OK:Gtk.show_uri_on_window(self,Path(path).as_uri(),Gdk.CURRENT_TIME)
+        if response==Gtk.ResponseType.OK:platform_compat.open_path(path,self)
 
     def set_busy(self,busy):
         self.busy=busy;self.editor.set_sensitive(not busy);self.header.set_sensitive(not busy);self.update_title()
@@ -3533,7 +3539,8 @@ class ClipCanvasWindow(Gtk.Window):
 
 def main():
     if not Gdk.Screen.get_default():
-        print('ClipCanvas needs an Ubuntu desktop session.',file=sys.stderr);return 1
+        print('ClipCanvas needs a graphical desktop session.',file=sys.stderr);return 1
+    platform_compat.configure_windows_desktop()
     provider=ui_theme.install()
     GLib.set_prgname('clipcanvas');GLib.set_application_name('ClipCanvas')
     window=ClipCanvasWindow()

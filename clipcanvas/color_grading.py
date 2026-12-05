@@ -2,6 +2,7 @@
 from functools import lru_cache
 import hashlib
 import math
+import os
 from pathlib import Path
 
 
@@ -124,10 +125,16 @@ def _lut_file(clip, scratch):
     return filter_path(path)
 
 
-def filter_path(path):
+def _escape_filter_path(raw, *, windows=None):
     # Escape once for filter options, then again for the filtergraph parser.
-    value = ''.join('\\'+c if c in "\\':" else c for c in str(path.resolve()))
+    win = (os.name == 'nt') if windows is None else bool(windows)
+    text = str(raw).replace('\\', '/') if win else str(raw)
+    value = ''.join('\\'+c if c in "\\':" else c for c in text)
     return ''.join('\\'+c if c in "\\'[],;" else c for c in value)
+
+
+def filter_path(path):
+    return _escape_filter_path(Path(path).resolve())
 
 
 _CRAYON_STROKE_KERNEL = (

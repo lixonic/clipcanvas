@@ -12,6 +12,8 @@ import tempfile
 import threading
 import time
 
+from . import platform_compat
+
 
 MAX_BYTES = 4 * 1024 * 1024 * 1024
 MAX_FILES = 128
@@ -34,7 +36,7 @@ _failed_keys = {}
 
 
 def directory():
-    return Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache')) / 'clipcanvas/preview-video-v1'
+    return platform_compat.cache_dir() / 'preview-video-v1'
 
 
 def _fingerprint(path, edge, stat=None):

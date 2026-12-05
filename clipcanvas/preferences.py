@@ -5,10 +5,12 @@ import os
 from pathlib import Path
 import tempfile
 
+from . import platform_compat
+
 
 class Preferences:
     def __init__(self, directory=None):
-        self.path = Path(directory or Path(os.environ.get('XDG_CONFIG_HOME', Path.home()/'.config'))/'clipcanvas')/'preferences.json'
+        self.path = Path(directory or platform_compat.config_dir()) / 'preferences.json'
         self.values = {}
         try:
             if self.path.stat().st_size <= 1024*1024:

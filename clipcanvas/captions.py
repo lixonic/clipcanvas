@@ -18,6 +18,8 @@ import sys
 import tempfile
 import threading
 
+from . import platform_compat
+
 
 FASTER_WHISPER_VERSION = "1.2.1"
 MALAYALAM_MODEL = "malayalam"
@@ -203,8 +205,7 @@ def save_srt(project, path):
 def transcription_dir(runtime_dir=None):
     if runtime_dir is not None:
         return Path(runtime_dir).expanduser().resolve()
-    root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
-    return (root / "clipcanvas" / "transcription").expanduser().resolve()
+    return (platform_compat.data_dir() / "transcription").expanduser().resolve()
 
 
 def _model_name(model):
@@ -224,7 +225,14 @@ def model_for_language(model, language):
 def runtime_status(runtime_dir=None, model="small"):
     model = _model_name(model)
     root = transcription_dir(runtime_dir)
-    python = root / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if os.name == "nt":
+        python = root / "venv" / "Scripts" / "python.exe"
+        if not python.is_file():
+            embed_python = root / "venv" / "python.exe"
+            if embed_python.is_file():
+                python = embed_python
+    else:
+        python = root / "venv" / "bin" / "python"
     model_path = root / "models" / model
     try:
         versions = json.loads((root / "runtime.json").read_text(encoding="utf-8"))
@@ -272,7 +280,8 @@ def _run_worker(command, progress=None, cancel=None, env=None):
         raise CaptionCancelled("Caption generation cancelled.")
     with tempfile.TemporaryFile(mode="w+b") as log:
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=log,
-                                   stdin=subprocess.DEVNULL, env=env, start_new_session=os.name != "nt")
+                                   stdin=subprocess.DEVNULL, env=env, start_new_session=os.name != "nt",
+                                   **platform_compat.subprocess_kwargs())
         messages = queue.SimpleQueue()
         def read_lines():
             try:
