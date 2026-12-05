@@ -33,34 +33,52 @@ CSS = b'''
 }
 .clipcanvas .media-tile {
     padding: 0;
-    border: 1px solid alpha(@theme_fg_color, 0.16);
-    border-radius: 6px;
+    border: 1px solid alpha(@theme_fg_color, 0.14);
+    border-radius: 8px;
+    background-color: alpha(@theme_fg_color, 0.035);
+}
+.clipcanvas .media-tile:hover {
+    border-color: alpha(@theme_selected_bg_color, 0.65);
+    background-color: alpha(@theme_fg_color, 0.065);
+}
+.clipcanvas flowboxchild.media-tile-slot {
+    padding: 0;
+    background-color: transparent;
+    border: none;
 }
 .clipcanvas button.media-add {
-    padding: 6px;
+    padding: 5px 5px 3px 5px;
     border-color: transparent;
-    border-radius: 6px;
+    border-radius: 7px 7px 0 0;
     background-image: none;
     background-color: transparent;
     box-shadow: none;
 }
-.clipcanvas button.media-add:hover { background-color: alpha(@theme_fg_color, 0.08); }
+.clipcanvas button.media-add:hover { background-color: alpha(@theme_fg_color, 0.05); }
 .clipcanvas .media-preview {
-    background-color: alpha(@theme_fg_color, 0.06);
-    border-radius: 3px;
+    background-color: rgba(0, 0, 0, 0.32);
+    border-radius: 5px;
+}
+.clipcanvas .media-name {
+    font-size: 0.92em;
+    font-weight: 500;
 }
 .clipcanvas .media-duration {
     color: white;
-    background-color: rgba(0, 0, 0, 0.75);
-    padding: 1px 4px;
-    border-radius: 3px;
-    font-size: 0.85em;
+    background-color: rgba(0, 0, 0, 0.78);
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 0.80em;
+    font-weight: 600;
+}
+.clipcanvas .media-tile-footer {
+    padding: 0 5px 4px 7px;
 }
 .clipcanvas .proxy-badge {
     color: white;
     background-color: rgba(24, 24, 30, 0.82);
     padding: 1px 5px;
-    border-radius: 3px;
+    border-radius: 4px;
     font-size: 0.78em;
     font-weight: bold;
 }
@@ -78,12 +96,66 @@ CSS = b'''
 }
 .clipcanvas .media-tile button.quiet { padding: 2px; min-height: 20px; min-width: 20px; }
 .clipcanvas .media-imports flowboxchild { padding: 0; }
+.clipcanvas .library-header {
+    padding: 6px 12px;
+    border-bottom: 1px solid alpha(@theme_fg_color, 0.12);
+}
+.clipcanvas .media-toolbar {
+    padding: 8px 12px;
+    border-bottom: 1px solid alpha(@theme_fg_color, 0.08);
+}
 .clipcanvas .inspector { padding: 14px; }
 .clipcanvas .status {
     padding: 5px 12px;
     border-top: 1px solid alpha(@theme_fg_color, 0.12);
 }
-.clipcanvas .editor-toolbar { padding: 6px 10px; }
+.clipcanvas .editor-toolbar {
+    padding: 6px 12px;
+    border-bottom: 1px solid alpha(@theme_fg_color, 0.10);
+}
+.clipcanvas .context-toolbar {
+    padding: 5px 12px;
+    border-bottom: 1px solid alpha(@theme_fg_color, 0.14);
+    background-color: alpha(@theme_fg_color, 0.03);
+}
+.clipcanvas .context-title {
+    font-weight: 600;
+}
+.clipcanvas .timeline-toolbar {
+    padding: 5px 10px;
+    border-top: 1px solid alpha(@theme_fg_color, 0.12);
+    border-bottom: 1px solid alpha(@theme_fg_color, 0.10);
+}
+.clipcanvas .portrait-viewer {
+    background-color: shade(@theme_bg_color, 0.92);
+}
+.clipcanvas .viewer-bar {
+    padding: 6px 8px;
+    border-bottom: 1px solid alpha(@theme_fg_color, 0.12);
+    background-color: @theme_bg_color;
+}
+.clipcanvas .viewer-bar .viewer-status {
+    font-size: 0.86em;
+}
+.clipcanvas .viewer-transport {
+    padding: 6px 10px;
+    border-top: 1px solid alpha(@theme_fg_color, 0.12);
+    background-color: @theme_bg_color;
+}
+.clipcanvas button image:not(:only-child) {
+    margin-right: 4px;
+}
+.clipcanvas .aspect-pill {
+    padding: 2px 7px;
+    border-radius: 4px;
+    background-color: alpha(@theme_fg_color, 0.10);
+    font-size: 0.82em;
+    font-weight: 700;
+}
+.clipcanvas .timecode {
+    font-weight: 600;
+    font-size: 0.95em;
+}
 .clipcanvas .tool-rail {
     padding: 6px;
     border-right: 1px solid alpha(@theme_fg_color, 0.12);
@@ -91,6 +163,7 @@ CSS = b'''
 .clipcanvas button.quiet { border-color: transparent; }
 .clipcanvas .round-control { border-radius: 50%; padding: 10px; }
 .clipcanvas button.preview-play { font-weight: bold; padding: 8px 18px; border-radius: 26px; }
+.clipcanvas button.preview-play-compact { font-weight: bold; padding: 4px 14px; border-radius: 19px; }
 .clipcanvas .transition-card { padding: 10px; }
 .clipcanvas .caption-delete { opacity: 0; }
 .clipcanvas .caption-row:hover .caption-delete,

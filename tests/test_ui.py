@@ -548,6 +548,48 @@ class DesktopWorkflowTests(unittest.TestCase):
             w.cleanup(); w.destroy()
             while Gtk.events_pending(): Gtk.main_iteration_do(False)
 
+    def test_portrait_panel_compact_layout_and_portrait_media_cards(self):
+        w = ClipCanvasWindow(recovery_dir=self.fixtures.root/'portrait-panel-ui')
+        try:
+            w.resize(1366, 768)
+            w.start_project(1080, 1920)
+            w.import_paths([str(self.fixtures.root/'portrait.mp4'), str(self.fixtures.root/'landscape.mp4')])
+            self.pump(lambda: not w.busy and len(w.thumbs) == 2 and w.portrait_split.get_position() > 0)
+            self.assertEqual(w.workspace_mode, 'portrait')
+            self.assertIsInstance(w.portrait_library, Gtk.Box)
+            self.assertEqual(w.media_controls.get_orientation(), Gtk.Orientation.HORIZONTAL)
+            self.assertFalse(w.media_heading.get_visible())
+            self.assertFalse(w.media_hint.get_visible())
+            self.assertTrue(w.library_count_label.get_visible())
+            self.assertIn('2 items', w.library_count_label.get_text())
+            self.assertEqual(w.viewer_aspect_badge.get_text(), '9:16')
+            self.assertIs(w.preview_label.get_parent(), w.viewer_toolbar)
+            # Media thumbnails fill portrait cards vertically in portrait mode.
+            row = w.assets.get_children()[0]
+            preview = row.add_button.get_child().get_children()[0]
+            thumb_pix = preview.get_child().get_pixbuf()
+            self.assertGreater(thumb_pix.get_height(), thumb_pix.get_width())
+            # Expanded preview keeps status visible in playback bar and restores it.
+            w.expand_preview_button.clicked()
+            self.pump(lambda: not w.portrait_left.get_mapped())
+            self.assertIs(w.preview_label.get_parent(), w.playback)
+            w.restore_layout_button.clicked()
+            self.pump(lambda: w.portrait_left.get_mapped() and not w._workspace_restore_id)
+            self.assertIs(w.preview_label.get_parent(), w.viewer_toolbar)
+            # Switching to Standard restores landscape cards and full-size transport.
+            w.workspace_items['standard'].set_active(True)
+            self.pump(lambda: w.workspace_mode == 'standard' and not w._workspace_restore_id)
+            self.assertIs(w.preview_label.get_parent(), w.playback)
+            self.assertEqual(w.media_controls.get_orientation(), Gtk.Orientation.VERTICAL)
+            self.assertGreaterEqual(w.play_button.get_size_request()[1], 52)
+            row = w.assets.get_children()[0]
+            preview = row.add_button.get_child().get_children()[0]
+            thumb_pix = preview.get_child().get_pixbuf()
+            self.assertGreater(thumb_pix.get_width(), thumb_pix.get_height())
+        finally:
+            w.cleanup(); w.destroy()
+            while Gtk.events_pending(): Gtk.main_iteration_do(False)
+
     def test_preview_zoom_pan_fit_and_layer_coordinates_leave_project_unchanged(self):
         w=ClipCanvasWindow(recovery_dir=self.fixtures.root/'zoom-preview-recovery')
         try:

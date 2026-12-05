@@ -577,6 +577,13 @@ class VideoCanvas(Gtk.DrawingArea):
         if self.on_overlay_draw:
             self.on_overlay_draw(cr, self.canvas_rect)
         cr.restore()
+        if self.frame is not None:
+            border = Gdk.RGBA()
+            border.parse(ui_theme.palette(self)['text'])
+            cr.set_source_rgba(border.red, border.green, border.blue, 0.16)
+            cr.set_line_width(1.0)
+            cr.rectangle(vx - 0.5, vy - 0.5, vw + 1.0, vh + 1.0)
+            cr.stroke()
         return False
 
     def _cleanup(self, *args):

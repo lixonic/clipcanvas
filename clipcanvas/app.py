@@ -136,6 +136,20 @@ def draw_text(cr, text, x, y, color='#51485f', size=12, bold=False):
     layout=PangoCairo.create_layout(cr);layout.set_font_description(font);layout.set_text(text,-1)
     cr.move_to(x,y-size);PangoCairo.show_layout(cr,layout)
 
+
+def _cover_pixbuf(source, width, height):
+    """Scale and center-crop a pixbuf so it fills ``width x height`` cleanly."""
+    sw, sh = source.get_width(), source.get_height()
+    if sw <= 0 or sh <= 0 or width <= 0 or height <= 0:
+        return source
+    scale = max(width / sw, height / sh)
+    nw = max(width, round(sw * scale))
+    nh = max(height, round(sh * scale))
+    scaled = source.scale_simple(nw, nh, GdkPixbuf.InterpType.BILINEAR)
+    x = max(0, (nw - width) // 2)
+    y = max(0, (nh - height) // 2)
+    return scaled.new_subpixbuf(x, y, width, height).copy()
+
 class FormatArt(Gtk.DrawingArea):
     def __init__(self, width, height):
         super().__init__()
@@ -1074,13 +1088,8 @@ class ClipCanvasWindow(Gtk.Window):
         self.portrait_left = box(spacing=0)
         self.portrait_body = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
         self.portrait_left.pack_end(self.portrait_body, True, True, 0)
-        self.portrait_library = Gtk.ScrolledWindow()
-        self.portrait_library.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self.portrait_library.set_min_content_height(150)
-        self.portrait_library_viewport = Gtk.Viewport()
-        self.portrait_library_viewport.set_shadow_type(Gtk.ShadowType.NONE)
-        self.portrait_library.add(self.portrait_library_viewport)
-        self.portrait_library_viewport.show()
+        self.portrait_library = box(spacing=0)
+        self.portrait_library.set_size_request(-1, 160)
         self.portrait_body.pack1(self.portrait_library, True, False)
         self.portrait_split.pack1(self.portrait_left, True, False)
         self.portrait_split.connect_after('size-allocate', self.size_portrait_workspace)
@@ -1088,37 +1097,51 @@ class ClipCanvasWindow(Gtk.Window):
         library=box(spacing=0);self.library=library;library.set_size_request(260,-1);library.get_style_context().add_class('library')
         self.layer_tools=LayerTools(self)
         self.media_stack=Gtk.Stack();self.media_stack.set_hhomogeneous(False);self.media_stack.set_vhomogeneous(False)
-        switcher=Gtk.StackSwitcher();switcher.set_stack(self.media_stack);switcher.set_halign(Gtk.Align.CENTER)
-        library.pack_start(switcher,False,False,8)
+        self.library_header=box(Gtk.Orientation.HORIZONTAL,8)
+        self.library_header.get_style_context().add_class('library-header')
+        self.library_switcher=Gtk.StackSwitcher();self.library_switcher.set_stack(self.media_stack)
+        self.library_switcher.set_halign(Gtk.Align.CENTER)
+        self.library_header.pack_start(self.library_switcher,True,True,0)
+        self.library_count_label=label('','dim-label',xalign=1)
+        self.library_count_label.get_style_context().add_class('small')
+        self.library_count_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.library_count_label.set_no_show_all(True);self.library_count_label.hide()
+        self.library_header.pack_end(self.library_count_label,True,True,0)
+        self.media_stack.connect('notify::visible-child-name',lambda *_:self.update_library_summary())
+        library.pack_start(self.library_header,False,False,0)
         media_page=box(spacing=0)
-        library_top=box(margin=16,spacing=10)
-        library_top.pack_start(label('Your media','section'),False,False,0)
+        self.media_controls=box(Gtk.Orientation.VERTICAL,8)
+        self.media_controls.get_style_context().add_class('media-toolbar')
+        self.media_heading=label('Your media','section')
+        self.media_controls.pack_start(self.media_heading,False,False,0)
         self.media_imports=Gtk.FlowBox();self.media_imports.set_selection_mode(Gtk.SelectionMode.NONE)
         self.media_imports.set_homogeneous(True);self.media_imports.set_min_children_per_line(1);self.media_imports.set_max_children_per_line(3)
-        self.media_imports.set_row_spacing(10);self.media_imports.set_column_spacing(10)
+        self.media_imports.set_row_spacing(6);self.media_imports.set_column_spacing(6)
         self.media_imports.get_style_context().add_class('media-imports')
         for control in (
             ui_theme.icon_button('document-open-symbolic',lambda:self.import_dialog('clips'),'Add local videos',label='Add videos',style='suggested-action'),
             ui_theme.icon_button('image-x-generic-symbolic',lambda:self.import_dialog('image'),'Add photos as scenes with optional slow zoom',label='Add images'),
             ui_theme.icon_button('audio-x-generic-symbolic',lambda:self.import_dialog('audio'),'Add WAV, MP3, FLAC and other soundtracks',label='Add audio')):
             self.media_imports.add(control);control.get_parent().set_can_focus(False)
-        library_top.pack_start(self.media_imports,False,False,0)
-        hint=label('Click a thumbnail to add it to the timeline','dim-label');hint.set_line_wrap(True)
-        library_top.pack_start(hint,False,False,0)
-        media_page.pack_start(library_top,False,False,0)
+        self.media_controls.pack_start(self.media_imports,False,False,0)
+        self.media_filter_row=box(Gtk.Orientation.HORIZONTAL,6)
         self.media_search=Gtk.SearchEntry();self.media_search.set_placeholder_text('Search your media')
-        self.media_search.set_margin_start(16);self.media_search.set_margin_end(16)
+        self.media_search.set_width_chars(10)
         self.media_search.connect('search-changed',lambda _:self.refresh_assets())
-        media_page.pack_start(self.media_search,False,False,8)
+        self.media_filter_row.pack_start(self.media_search,True,True,0)
         self.media_tabs=Gtk.ComboBoxText()
         for key,title in [('all','All media'),('clips','Videos'),('audio','Audio'),('image','Images')]:self.media_tabs.append(key,title)
-        self.media_tabs.set_active_id('all');self.media_tabs.set_margin_start(16);self.media_tabs.set_margin_end(16)
+        self.media_tabs.set_active_id('all')
         self.media_tabs.connect('changed',lambda _:self.refresh_assets())
-        media_page.pack_start(self.media_tabs,False,False,4)
+        self.media_filter_row.pack_start(self.media_tabs,False,False,0)
+        self.media_controls.pack_start(self.media_filter_row,True,True,0)
+        self.media_hint=label('Click a thumbnail to add it to the timeline','dim-label');self.media_hint.set_line_wrap(True)
+        self.media_controls.pack_start(self.media_hint,False,False,0)
+        media_page.pack_start(self.media_controls,False,False,0)
         self.assets=Gtk.FlowBox();self.assets.set_selection_mode(Gtk.SelectionMode.NONE)
         self.assets.set_homogeneous(True);self.assets.set_min_children_per_line(1);self.assets.set_max_children_per_line(20)
-        self.assets.set_row_spacing(8);self.assets.set_column_spacing(8);self.assets.set_valign(Gtk.Align.START)
-        for side in ('top','bottom','start','end'):getattr(self.assets,'set_margin_'+side)(12)
+        self.assets.set_row_spacing(10);self.assets.set_column_spacing(10);self.assets.set_valign(Gtk.Align.START)
+        for side,amount in (('top',10),('bottom',12),('start',12),('end',12)):getattr(self.assets,'set_margin_'+side)(amount)
         self.assets.get_accessible().set_name('Media thumbnails')
         media_page.pack_start(scrolled(self.assets),True,True,0)
         self.media_stack.add_titled(media_page,'Media','Media')
@@ -1129,7 +1152,7 @@ class ClipCanvasWindow(Gtk.Window):
         self.standard_center = box(spacing=0)
         self.edit_tools = box(spacing=0)
         self.standard_center.pack_start(self.edit_tools, False, False, 0)
-        self.canvas_toolbar=box(Gtk.Orientation.HORIZONTAL,10,12)
+        self.canvas_toolbar=box(Gtk.Orientation.HORIZONTAL,8)
         self.canvas_toolbar.get_style_context().add_class('editor-toolbar')
         self.canvas_toolbar.pack_start(ui_theme.icon_button('folder-symbolic',self.toggle_library,'Show or hide your media'),False,False,0)
         self.canvas_toolbar.pack_start(label('Canvas','dim-label'),False,False,0)
@@ -1146,14 +1169,17 @@ class ClipCanvasWindow(Gtk.Window):
         self.format_combo.set_active(0);self.format_combo.connect('changed',self.format_changed)
         self.canvas_toolbar.pack_start(self.format_combo,False,False,0)
         self.edit_tools.pack_start(self.canvas_toolbar,False,False,0)
-        self.context_toolbar=box(Gtk.Orientation.HORIZONTAL,8,10)
+        self.context_toolbar=box(Gtk.Orientation.HORIZONTAL,8)
+        self.context_toolbar.get_style_context().add_class('context-toolbar')
         self.context_title=label('Select a clip to edit','dim-label');self.context_title.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
         self.context_title.set_max_width_chars(28);self.context_toolbar.pack_start(self.context_title,True,True,0)
         self.edit_button=ui_theme.icon_button('document-properties-symbolic',lambda:self.open_properties('Timing'),'Timing, image duration and motion, or playback speed',label='Edit')
         self.picture_button=ui_theme.icon_button('image-x-generic-symbolic',lambda:self.open_properties('Picture'),'Crop, zoom, saturation, rotate, flip and picture fades',label='Picture')
         self.color_button=ui_theme.icon_button('applications-graphics-symbolic',self.edit_color_grading,'Grade clip color with before/after preview',label='Color')
         self.sound_button=ui_theme.icon_button('audio-volume-high-symbolic',lambda:self.open_properties('Sound'),'Volume and audio fade in/out',label='Audio')
-        for item in (self.edit_button,self.picture_button,self.color_button,self.sound_button):self.context_toolbar.pack_start(item,False,False,0)
+        self.context_actions=box(Gtk.Orientation.HORIZONTAL,4)
+        for item in (self.edit_button,self.picture_button,self.color_button,self.sound_button):self.context_actions.pack_start(item,False,False,0)
+        self.context_toolbar.pack_start(self.context_actions,False,False,0)
         self.edit_tools.pack_start(self.context_toolbar,False,False,0)
         self.canvas=VideoCanvas();self.canvas.set_size_request(320,200)
         self.crop_tools=CropTools(self)
@@ -1188,24 +1214,30 @@ class ClipCanvasWindow(Gtk.Window):
         self.preview_quality.set_active_id(self._initial_preview_quality)
         self.preview_quality.set_tooltip_text('Auto plays standard clips at full resolution and automatically uses fast editing proxies for 4K or high-fps footage once ready. Full uses original footage at the project canvas. HD (1280) and Fast (640) prepare smaller cached videos in the background. Audio and final export always use originals.')
         self.preview_quality.connect('changed',self.preview_quality_changed)
-        self.canvas_toolbar.pack_end(self.preview_quality,False,False,8)
+        self.canvas_toolbar.pack_end(self.preview_quality,False,False,0)
         self.canvas.add_events(Gdk.EventMask.BUTTON_PRESS_MASK|Gdk.EventMask.BUTTON_RELEASE_MASK|Gdk.EventMask.POINTER_MOTION_MASK)
         self.canvas.connect('button-press-event',lambda _,event:self.canvas_press(event))
         self.canvas.connect('motion-notify-event',lambda _,event:self.crop_tools.motion(event) or self.layer_tools.canvas_motion(event))
         self.canvas.connect('button-release-event',lambda _,event:self.crop_tools.release(event) or self.layer_tools.canvas_release(event))
         self.canvas.set_tooltip_text('Left-click the picture to crop and position it. Drag a corner to zoom. Enter finishes; Escape cancels the current drag.')
         self.viewer = box(spacing=0)
-        self.viewer_toolbar = box(Gtk.Orientation.HORIZONTAL, spacing=0, margin=8)
+        self.viewer_toolbar = box(Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.viewer_toolbar.get_style_context().add_class('viewer-bar')
         self.viewer_toolbar.set_no_show_all(True)
+        self.viewer_aspect_badge = label('9:16', 'aspect-pill')
+        self.viewer_aspect_badge.show()
+        self.viewer_toolbar.pack_start(self.viewer_aspect_badge, False, False, 0)
         self.viewer.pack_start(self.viewer_toolbar, False, False, 0)
         self.viewer.pack_start(self.canvas,True,True,0)
-        self.playback=box(Gtk.Orientation.HORIZONTAL,8,8);self.playback.set_halign(Gtk.Align.CENTER)
+        self.playback_bar = box(Gtk.Orientation.HORIZONTAL, 0)
+        self.playback_bar.get_style_context().add_class('viewer-transport')
+        self.playback=box(Gtk.Orientation.HORIZONTAL,8);self.playback.set_halign(Gtk.Align.CENTER)
         self.play_button=ui_theme.icon_button('media-playback-start-symbolic',self.toggle_play,'Play / pause · Space',label='Play',style='suggested-action')
         self.play_button.set_size_request(112,52)
         self.play_button.get_style_context().add_class('preview-play')
         self.play_button.set_image(ui_theme.icon('media-playback-start-symbolic',Gtk.IconSize.LARGE_TOOLBAR))
         self.playback.pack_start(self.play_button,False,False,0)
-        self.clock_label=label('0:00.0 / 0:00.0');self.playback.pack_start(self.clock_label,False,False,0)
+        self.clock_label=label('0:00.0 / 0:00.0','timecode');self.playback.pack_start(self.clock_label,False,False,0)
         self.preview_seek = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 1, 0.04)
         self.preview_seek.set_draw_value(False)
         self.preview_seek.set_no_show_all(True)
@@ -1226,7 +1258,8 @@ class ClipCanvasWindow(Gtk.Window):
         self.restore_layout_button = button('Restore layout', self.toggle_expanded_preview, tooltip='Restore layout · Esc')
         self.restore_layout_button.set_no_show_all(True)
         self.playback.pack_end(self.restore_layout_button, False, False, 0)
-        self.viewer.pack_start(self.playback,False,False,0)
+        self.playback_bar.pack_start(self.playback, True, True, 0)
+        self.viewer.pack_start(self.playback_bar,False,False,0)
         self.standard_center.pack_start(self.viewer, True, True, 0)
         self.body.pack2(self.standard_center,True,False);self.body.set_position(280)
         self.workspace.pack1(self.body,True,False)
@@ -1250,7 +1283,7 @@ class ClipCanvasWindow(Gtk.Window):
         self.apply_all_transitions_button.set_no_show_all(True)
         properties.pack_start(self.apply_all_transitions_button,False,False,0)
         self.properties_popover.add(properties)
-        self.timeline_toolbar = box(Gtk.Orientation.HORIZONTAL, 4, 10)
+        self.timeline_toolbar = box(Gtk.Orientation.HORIZONTAL, 4)
         self.timeline_toolbar.get_style_context().add_class('timeline-toolbar')
         tlbar = box(Gtk.Orientation.HORIZONTAL, 6)
         self.timeline_toolbar.pack_start(tlbar, False, False, 0)
@@ -1586,7 +1619,8 @@ class ClipCanvasWindow(Gtk.Window):
 
     def update_play_button(self,playing):
         self.play_button.set_label('Pause' if playing else 'Play')
-        self.play_button.set_image(ui_theme.icon('media-playback-pause-symbolic' if playing else 'media-playback-start-symbolic',Gtk.IconSize.LARGE_TOOLBAR))
+        icon_size = Gtk.IconSize.BUTTON if self.workspace_mode == 'portrait' else Gtk.IconSize.LARGE_TOOLBAR
+        self.play_button.set_image(ui_theme.icon('media-playback-pause-symbolic' if playing else 'media-playback-start-symbolic', icon_size))
         if hasattr(self,'proxy_manager'):self.proxy_manager.set_playback_active(bool(playing))
         if self.canvas.live:self.playback_loading(self.canvas.loading)
 
@@ -1600,16 +1634,72 @@ class ClipCanvasWindow(Gtk.Window):
                 except OSError as error:
                     self.set_status(f'Could not remember workspace: {error}')
 
+    def _update_aspect_badge(self):
+        w, h = self.project['width'], self.project['height']
+        g = math.gcd(max(1, w), max(1, h))
+        self.viewer_aspect_badge.set_text(f'{w // g}:{h // g}')
+
+    def _place_preview_label(self, in_viewer_bar):
+        target = self.viewer_toolbar if in_viewer_bar else self.playback
+        parent = self.preview_label.get_parent()
+        if parent is target:
+            return
+        if parent is not None:
+            parent.remove(self.preview_label)
+        if in_viewer_bar:
+            self.preview_label.set_xalign(0)
+            self.preview_label.set_max_width_chars(24)
+            self.preview_label.get_style_context().add_class('viewer-status')
+            self.viewer_toolbar.pack_start(self.preview_label, True, True, 0)
+        else:
+            self.preview_label.set_xalign(0)
+            self.preview_label.set_max_width_chars(28)
+            self.preview_label.get_style_context().remove_class('viewer-status')
+            self.playback.pack_start(self.preview_label, False, False, 4)
+            children = self.playback.get_children()
+            if self.restore_layout_button in children:
+                self.playback.reorder_child(self.preview_label, children.index(self.restore_layout_button))
+        self.preview_label.show()
+
+    def update_library_summary(self, shown=None, total=None):
+        if not hasattr(self, 'library_count_label'):
+            return
+        page = self.media_stack.get_visible_child_name() or 'Media'
+        if page == 'Media':
+            if total is None:
+                total = len(self.project.get('assets', []))
+            if shown is None:
+                shown = len(self.assets.get_children())
+            if total == 0:
+                text = 'Drop files or add media to get started'
+            elif shown == total:
+                text = f'{total} item{"s" if total != 1 else ""} · Click a tile to add to timeline'
+            else:
+                text = f'Showing {shown} of {total} · Click a tile to add'
+        elif page == 'Layers':
+            count = len(self.project.get('layers', []))
+            text = f'{count} layer{"s" if count != 1 else ""} · Drag on preview to position' if count else 'Add titles, logos, or overlay video'
+        else:
+            count = len(self.project.get('captions', []))
+            text = f'{count} caption{"s" if count != 1 else ""} · Click any line to edit' if count else 'Generate offline captions or import SRT'
+        self.library_count_label.set_text(text)
+
     def size_portrait_workspace(self, pane, allocation):
         if pane in self._workspace_positions or not pane.get_mapped():
             return
-        controls = (self.viewer_toolbar.get_allocated_height()
-                    + self.playback.get_allocated_height())
+        controls = (max(38, self.viewer_toolbar.get_allocated_height())
+                    + max(52, self.playback_bar.get_allocated_height()))
         padding = 56  # VideoCanvas adds up to 28 px of padding at each edge.
         height = max(0, allocation.height - controls - padding)
-        viewer_width = round(height * 9 / 16 + padding)
+        w, h = self.project['width'], self.project['height']
+        ratio = (w / h) if h > 0 and w < h else (9 / 16)
+        viewer_width = max(290, round(height * ratio + padding))
+        viewer_width = min(viewer_width, round(allocation.width * 0.44))
         self._workspace_positions[pane] = max(0, allocation.width - viewer_width)
-        self._workspace_positions[self.portrait_body] = round(self.portrait_body.get_allocated_height() * .55)
+        body_height = self.portrait_body.get_allocated_height()
+        if body_height <= 1:
+            body_height = max(0, allocation.height - max(74, self.edit_tools.get_allocated_height()))
+        self._workspace_positions[self.portrait_body] = round(body_height * .56)
 
         def place():
             if not self.closed and self.workspace_mode == 'portrait' and self._expanded_view is None:
@@ -1684,7 +1774,7 @@ class ClipCanvasWindow(Gtk.Window):
         if portrait:
             self.portrait_left.pack_start(self.edit_tools, False, False, 0)
             self.viewer_toolbar.pack_end(self.view_controls, False, False, 0)
-            self.portrait_library_viewport.add(self.library)
+            self.portrait_library.pack_start(self.library, True, True, 0)
             self.portrait_library.set_visible(self.library.get_visible())
             self.portrait_body.pack2(self.timeline_area, True, False)
             self.portrait_split.pack2(self.viewer, False, False)
@@ -1696,6 +1786,33 @@ class ClipCanvasWindow(Gtk.Window):
             self.body.pack1(self.library, False, False)
             self.workspace.pack2(self.timeline_area, False, False)
             self.standard_center.pack_end(self.viewer, True, True, 0)
+        self.library_switcher.set_halign(Gtk.Align.START if portrait else Gtk.Align.CENTER)
+        self.library_header.set_child_packing(self.library_switcher, not portrait, not portrait, 0, Gtk.PackType.START)
+        self.library_count_label.set_visible(portrait)
+        self.media_heading.set_visible(not portrait)
+        self.media_hint.set_visible(not portrait)
+        self.media_controls.set_orientation(Gtk.Orientation.HORIZONTAL if portrait else Gtk.Orientation.VERTICAL)
+        self.media_imports.set_homogeneous(not portrait)
+        self.media_imports.set_min_children_per_line(3 if portrait else 1)
+        self.media_imports.set_max_children_per_line(3)
+        self.media_imports.set_hexpand(not portrait)
+        self.canvas.set_size_request(220 if portrait else 320, 200)
+        viewer_ctx = self.viewer.get_style_context()
+        play_ctx = self.play_button.get_style_context()
+        if portrait:
+            viewer_ctx.add_class('portrait-viewer')
+            play_ctx.remove_class('preview-play')
+            play_ctx.add_class('preview-play-compact')
+            self.play_button.set_size_request(96, 38)
+            self.play_button.set_image(ui_theme.icon('media-playback-pause-symbolic' if self.canvas.playing else 'media-playback-start-symbolic', Gtk.IconSize.BUTTON))
+        else:
+            viewer_ctx.remove_class('portrait-viewer')
+            play_ctx.remove_class('preview-play-compact')
+            play_ctx.add_class('preview-play')
+            self.play_button.set_size_request(112, 52)
+            self.play_button.set_image(ui_theme.icon('media-playback-pause-symbolic' if self.canvas.playing else 'media-playback-start-symbolic', Gtk.IconSize.LARGE_TOOLBAR))
+        self._place_preview_label(portrait)
+        self._update_aspect_badge()
         self.timeline_toolbar.set_orientation(Gtk.Orientation.VERTICAL if portrait else Gtk.Orientation.HORIZONTAL)
         self.timeline_scroll.set_size_request(-1, 108 if portrait else 180)
         self.viewer_toolbar.set_visible(portrait)
@@ -1703,6 +1820,7 @@ class ClipCanvasWindow(Gtk.Window):
         self.portrait_split.set_visible(portrait)
         self.workspace_mode = mode
         self.workspace_items[mode].set_active(True)
+        self.refresh_assets()
         self.apply_workspace_positions()
         if expanded is not None:
             scroll, focus = expanded['scroll'], expanded['focus']
@@ -1741,6 +1859,7 @@ class ClipCanvasWindow(Gtk.Window):
         if portrait:
             self.portrait_left.set_visible(not expanded)
             self.viewer_toolbar.set_visible(not expanded)
+            self._place_preview_label(not expanded)
         else:
             self.edit_tools.set_visible(not expanded)
             self.timeline_area.set_visible(not expanded)
@@ -1830,12 +1949,13 @@ class ClipCanvasWindow(Gtk.Window):
         self.format_combo.set_active_id(key)
         self.name_lock=False
         self.canvas.set_aspect(self.project['width'],self.project['height'])
+        self._update_aspect_badge()
 
     def format_changed(self,w):
         w.set_tooltip_text(w.get_active_text())
         if self.name_lock or not w.get_active_id():return
         self.checkpoint();self.project['width'],self.project['height']=map(int,w.get_active_id().split('x'))
-        self.canvas.set_aspect(self.project['width'],self.project['height']);self.changed()
+        self.canvas.set_aspect(self.project['width'],self.project['height']);self._update_aspect_badge();self.changed()
 
     def checkpoint(self):
         self.history.append(copy.deepcopy(self.project));self.history=self.history[-60:];self.future=[]
@@ -1886,20 +2006,30 @@ class ClipCanvasWindow(Gtk.Window):
     def refresh_assets(self):
         for child in self.assets.get_children():self.assets.remove(child)
         self._asset_badges={}
+        portrait=self.workspace_mode=='portrait'
+        thumb_w,thumb_h=(100,150) if portrait else (116,68)
+        self.assets.set_homogeneous(not portrait)
         query=self.media_search.get_text().casefold();category=self.media_tabs.get_active_id()
-        for item in self.project.get('assets',[]):
+        all_assets=self.project.get('assets',[])
+        shown=0
+        for item in all_assets:
             kind={'video':'clips','audio':'audio','image':'image'}[item['kind']]
             if category not in ('all',kind):continue
             if query and query not in Path(item['path']).name.casefold():continue
-            row=Gtk.FlowBoxChild();row.get_style_context().add_class('media-tile')
-            b=Gtk.Button();b.get_style_context().add_class('media-add');content=box(spacing=6)
+            shown+=1
+            row=Gtk.FlowBoxChild();row.get_style_context().add_class('media-tile-slot')
+            if portrait:
+                row.set_halign(Gtk.Align.START);row.set_hexpand(False)
+            b=Gtk.Button();b.get_style_context().add_class('media-add');content=box(spacing=5)
             if kind in ('clips','image') and item['path'] in self.thumbs:
-                source=self.thumbs[item['path']];scale=min(112/source.get_width(),70/source.get_height())
-                pix=source.scale_simple(max(1,round(source.get_width()*scale)),max(1,round(source.get_height()*scale)),GdkPixbuf.InterpType.BILINEAR)
+                pix=_cover_pixbuf(self.thumbs[item['path']],thumb_w,thumb_h)
                 image=Gtk.Image.new_from_pixbuf(pix)
-            else:image=ui_theme.icon({'clips':'video-x-generic-symbolic','audio':'audio-x-generic-symbolic','image':'image-x-generic-symbolic'}[kind],Gtk.IconSize.DIALOG)
-            image.set_size_request(112,70)
-            preview=Gtk.Overlay();preview.get_style_context().add_class('media-preview');preview.add(image)
+            else:
+                image=ui_theme.icon({'clips':'video-x-generic-symbolic','audio':'audio-x-generic-symbolic','image':'image-x-generic-symbolic'}[kind],Gtk.IconSize.DIALOG)
+            image.set_size_request(thumb_w,thumb_h)
+            preview=Gtk.Overlay();preview.get_style_context().add_class('media-preview')
+            preview.set_halign(Gtk.Align.CENTER);preview.set_size_request(thumb_w,thumb_h)
+            preview.add(image)
             if kind!='image':
                 duration=label(time_text(item['duration']),'media-duration');duration.set_halign(Gtk.Align.END);duration.set_valign(Gtk.Align.END)
                 duration.set_margin_end(4);duration.set_margin_bottom(4);preview.add_overlay(duration)
@@ -1910,7 +2040,9 @@ class ClipCanvasWindow(Gtk.Window):
                 proxy_badge.set_margin_start(4);proxy_badge.set_margin_top(4);proxy_badge.set_no_show_all(True)
                 preview.add_overlay(proxy_badge);preview.set_overlay_pass_through(proxy_badge,True)
             content.pack_start(preview,False,False,0)
-            name=label(Path(item['path']).name);name.set_ellipsize(Pango.EllipsizeMode.MIDDLE);name.set_max_width_chars(12)
+            name=label(Path(item['path']).name,'media-name');name.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+            name.set_width_chars(10 if portrait else 12);name.set_max_width_chars(10 if portrait else 12)
+            name.set_margin_start(2);name.set_margin_end(2)
             content.pack_start(name,False,False,0)
             b.add(content);b.set_tooltip_text('Add to timeline: '+item['path'])
             if proxy_badge is not None:
@@ -1926,15 +2058,17 @@ class ClipCanvasWindow(Gtk.Window):
                                         'Remove from Your media. Original file and timeline copies are kept.',style='quiet')
             remove.media_asset_id=asset_id
             remove.get_accessible().set_name('Remove '+Path(item['path']).name+' from media library')
-            footer=box(Gtk.Orientation.HORIZONTAL,4);footer.set_margin_start(6);footer.set_margin_end(6)
-            footer.set_margin_bottom(4)
+            footer=box(Gtk.Orientation.HORIZONTAL,4);footer.get_style_context().add_class('media-tile-footer')
             media_type=label({'clips':'Video','audio':'Audio','image':'Image'}[kind],'small');media_type.get_style_context().add_class('muted')
             footer.pack_start(media_type,True,True,0)
             footer.pack_end(remove,False,False,0)
-            tile=box(spacing=0);tile.pack_start(b,False,False,0);tile.pack_start(footer,False,False,0)
+            tile=box(spacing=0);tile.get_style_context().add_class('media-tile')
+            tile.set_size_request(thumb_w+12,-1)
+            tile.pack_start(b,False,False,0);tile.pack_start(footer,False,False,0)
             row.add_button=b;row.remove_button=remove;row.media_asset_id=asset_id
             row.add(tile);self.assets.add(row)
         self.assets.show_all()
+        self.update_library_summary(shown=shown,total=len(all_assets))
 
     def asset_index(self,asset_id):
         return next((i for i,item in enumerate(self.project['assets']) if item['id']==asset_id),None)
@@ -2168,6 +2302,11 @@ class ClipCanvasWindow(Gtk.Window):
         item=self.selected_item();self.fields={};self.property_pages={}
         self.apply_all_transitions_button.set_no_show_all(True);self.apply_all_transitions_button.hide()
         self.color_button.set_sensitive(item is not None and self.selected[0]=='clips')
+        title_ctx=self.context_title.get_style_context()
+        if item:
+            title_ctx.remove_class('dim-label');title_ctx.add_class('context-title')
+        else:
+            title_ctx.add_class('dim-label');title_ctx.remove_class('context-title')
         if item and self.selected[0] in ('layers','captions'):
             self.layer_tools.show_properties();return
         ready=item is not None
@@ -2788,13 +2927,13 @@ class ClipCanvasWindow(Gtk.Window):
                     if model.is_image(item):
                         if path not in self.media_metadata:GLib.idle_add(self.media_info_ready,path,engine.probe_image(path))
                         target=self.temp/(hashlib.sha256(path.encode()).hexdigest()+'.png')
-                        pix=engine.image_picture(path);factor=min(1,640/pix.get_width(),360/pix.get_height())
+                        pix=engine.image_picture(path);factor=min(1,480/pix.get_width(),480/pix.get_height())
                         pix=pix.scale_simple(max(1,round(pix.get_width()*factor)),max(1,round(pix.get_height()*factor)),GdkPixbuf.InterpType.BILINEAR)
                         pix.savev(str(target),'png',[],[])
                     else:
                         if path not in self.media_metadata:GLib.idle_add(self.media_info_ready,path,engine.probe(path))
                         target=self.temp/(hashlib.sha256(path.encode()).hexdigest()+'.jpg')
-                        engine.thumbnail(path,str(target),at=item['in'],width=640,height=360)
+                        engine.thumbnail(path,str(target),at=item['in'],width=480,height=480)
                     GLib.idle_add(self.asset_ready,path,kind,str(target))
                 else:GLib.idle_add(self.asset_ready,path,kind,engine.waveform(path,cancel=self._asset_cancel))
             except Exception as error:
