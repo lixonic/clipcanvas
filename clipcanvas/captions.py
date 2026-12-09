@@ -18,6 +18,12 @@ import sys
 import tempfile
 import threading
 
+# The private interpreter runs this file by absolute path with -I.
+# Resolve package-relative imports against the application that launched it.
+if __name__ == "__main__" and not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    __package__ = "clipcanvas"
+
 from . import platform_compat
 
 
