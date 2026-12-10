@@ -61,13 +61,32 @@ def _clean_python_env(base_env=None):
     return env
 
 
+def _download_cached(url, target):
+    if target.is_file():
+        return
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as handle:
+        partial = Path(handle.name)
+    try:
+        urllib.request.urlretrieve(url, str(partial))
+        os.replace(partial, target)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
 def _windows_speech_python(root, environment):
     """Provision an MSVC CPython runtime on Windows when running under MSYS2 MinGW."""
     venv = root / "venv"
+    clean_env = _clean_python_env(environment)
     for candidate in (venv / "Scripts" / "python.exe", venv / "python.exe"):
         if candidate.is_file():
-            return candidate
-    clean_env = _clean_python_env(environment)
+            try:
+                probe = subprocess.run([str(candidate), "-I", "-m", "pip", "--version"],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                       timeout=15, env=clean_env, **platform_compat.subprocess_kwargs())
+                if probe.returncode == 0:
+                    return candidate
+            except (OSError, subprocess.SubprocessError):
+                pass
     probe_code = (
         "import sys; print(sys.executable); "
         "print(f'{sys.version_info[0]}.{sys.version_info[1]}'); "
@@ -104,8 +123,9 @@ def _windows_speech_python(root, environment):
     cache_dir = root / "cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
     embed_zip = cache_dir / "python-3.12.9-embed-amd64.zip"
-    if not embed_zip.is_file():
-        urllib.request.urlretrieve(EMBED_PYTHON_URL, str(embed_zip))
+    if embed_zip.exists() and not zipfile.is_zipfile(embed_zip):
+        embed_zip.unlink()
+    _download_cached(EMBED_PYTHON_URL, embed_zip)
     if venv.exists():
         shutil.rmtree(venv, ignore_errors=True)
     venv.mkdir(parents=True, exist_ok=True)
@@ -120,11 +140,14 @@ def _windows_speech_python(root, environment):
             pth_text += "\nimport site\n"
         pth_file.write_text(pth_text, encoding="utf-8")
     get_pip = cache_dir / "get-pip.py"
-    if not get_pip.is_file():
-        urllib.request.urlretrieve(GET_PIP_URL, str(get_pip))
+    _download_cached(GET_PIP_URL, get_pip)
     python = venv / "python.exe"
-    subprocess.run([str(python), str(get_pip)], check=True, env=clean_env,
-                   **platform_compat.subprocess_kwargs())
+    try:
+        subprocess.run([str(python), str(get_pip)], check=True, env=clean_env,
+                       **platform_compat.subprocess_kwargs())
+    except subprocess.CalledProcessError:
+        get_pip.unlink(missing_ok=True)
+        raise
     return python
 
 

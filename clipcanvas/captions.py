@@ -424,7 +424,7 @@ def validate_language(entries, actual, requested):
 
 
 def _emit(message):
-    print(json.dumps(message, ensure_ascii=False, allow_nan=False), flush=True)
+    print(json.dumps(message, allow_nan=False), flush=True)
 
 
 def _worker():

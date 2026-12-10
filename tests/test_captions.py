@@ -116,7 +116,7 @@ class CaptionTests(unittest.TestCase):
         setup=importlib.util.module_from_spec(spec);spec.loader.exec_module(setup)
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);python=root/('venv/Scripts/python.exe' if os.name=='nt' else 'venv/bin/python');python.parent.mkdir(parents=True);python.touch()
-            with mock.patch.object(setup.subprocess,'run') as run,mock.patch.object(setup,'emit'):
+            with mock.patch.object(setup.subprocess,'run',return_value=mock.Mock(returncode=0)) as run,mock.patch.object(setup,'emit'):
                 setup.run_setup(root,captions.MALAYALAM_MODEL)
             command=run.call_args.args[0]
             self.assertIn(captions.MALAYALAM_REPO,command)

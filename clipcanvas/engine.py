@@ -16,6 +16,7 @@ import math
 import os
 from pathlib import Path
 import queue
+import re
 import shutil
 import signal
 import struct
@@ -402,7 +403,7 @@ def _stop(process, *, immediate=False):
         process.wait()
 
 
-def _execute(arguments, seconds, progress, cancel, log_path, *, background=False, on_process=None):
+def _execute(arguments, seconds, progress, cancel, log_path, *, background=False, on_process=None, cwd=None):
     binary, env = _tool("ffmpeg")
     if cancel is not None and cancel.is_set():
         raise RenderCancelled("Export cancelled.")
@@ -412,7 +413,7 @@ def _execute(arguments, seconds, progress, cancel, log_path, *, background=False
     use_group = bool(on_process and os.name == 'posix')
     with open(log_path, "wb") as log:
         process = subprocess.Popen(command, stdout=subprocess.PIPE,
-                                   stderr=log, stdin=subprocess.DEVNULL, env=env,
+                                   stderr=log, stdin=subprocess.DEVNULL, env=env, cwd=cwd,
                                    start_new_session=use_group,
                                    **platform_compat.subprocess_kwargs(background=background))
         process._clipcanvas_group = use_group
@@ -1676,6 +1677,64 @@ def _windows_hw_encoder(width, height, fps, quality, speed, cancel=None):
     return None
 
 
+def _windows_command_units(arguments):
+    return len(subprocess.list2cmdline(arguments).encode('utf-16-le')) // 2 + 1
+
+
+def _pack_export_inputs(arguments, graph, scratch, cancel):
+    """Keep the composition graph intact while moving inputs into lossless stream bundles."""
+    # The graph uses absolute stream indices for media and :v for generated images.
+    label = re.compile(r'(?<!\\)\[(\d+):(\d+|v|a)\]')
+    selectors = {}
+    for match in label.finditer(graph):
+        selectors.setdefault(int(match[1]), {})[match[2]] = None
+
+    packed = []
+    replacements = {}
+    inputs = []
+    maps = []
+    streams = []
+    binary, _ = _tool('ffmpeg')
+
+    def flush():
+        group = packed.count('-i')
+        target = Path(scratch) / f'inputs-{group}.nut'
+        # Passthrough timing also preserves sparse caption-image timestamps.
+        output = ['-c:v', 'ffv1', '-level:v', '3', '-c:a', 'pcm_f64le',
+                  '-fps_mode:v', 'passthrough', '-enc_time_base:v', 'demux',
+                  '-threads', '1', '-f', 'nut', str(target)]
+        _execute(['-nostdin', '-v', 'error', '-y'] + inputs + maps + output,
+                 0, None, cancel, Path(scratch) / 'pack-inputs.log')
+        for stream, original in enumerate(streams):
+            replacements[original] = f'[{group}:{stream}]'
+        packed.extend(['-threads', '1', '-i', target.name])
+        inputs.clear()
+        maps.clear()
+        streams.clear()
+
+    start = 0
+    input_number = 0
+    for i, arg in enumerate(arguments):
+        if arg != '-i':
+            continue
+        source = arguments[start:i + 2]
+        start = i + 2
+        used = selectors.get(input_number, {})
+        if used:
+            if inputs and (inputs.count('-i') >= 16 or
+                           _windows_command_units([binary] + inputs + source + maps) > 24000):
+                flush()
+            local = inputs.count('-i')
+            inputs.extend(source)
+            for selector in used:
+                maps.extend(['-map', f'{local}:{selector}'])
+                streams.append((input_number, selector))
+        input_number += 1
+    if inputs:
+        flush()
+    return packed, label.sub(lambda m: replacements[int(m[1]), m[2]], graph)
+
+
 def render(project, output, preview=False, progress=None, cancel=None, quality="high", preview_edge=640, speed="fast", encoding="software"):
     """Render synchronously; progress receives (fraction_0_to_1, message).
 
@@ -1737,6 +1796,7 @@ def render(project, output, preview=False, progress=None, cancel=None, quality="
             render_preview_edge = 0
         with tempfile.TemporaryDirectory(prefix="clipcanvas-render-") as scratch:
             input_args, graph, seconds = _graph(project, preview, scratch=scratch, cancel=cancel, preview_edge=render_preview_edge)
+            packed_inputs = False
             graph_path = Path(scratch) / "filters.txt"
             graph_path.write_text(graph, encoding="utf-8")
             attempts = [None]
@@ -1790,13 +1850,24 @@ def render(project, output, preview=False, progress=None, cancel=None, quality="
                 def report(value, detail):
                     if progress:
                         progress(value, message)
-                arguments = ["-nostdin", "-hide_banner", "-loglevel", "warning", "-y",
-                             "-filter_complex_threads", str(_render_filter_threads(preview))] + device_args + input_args + filter_complex_script_args(selected_graph) + [
+                prefix = ["-nostdin", "-hide_banner", "-loglevel", "warning", "-y",
+                          "-filter_complex_threads", str(_render_filter_threads(preview))] + device_args
+                output_args = filter_complex_script_args(selected_graph) + [
                              "-map", video_label, "-map", "[outaudio]"] + selected_encoding + [
                              "-threads", str(min(4, os.cpu_count() or 2)), "-ar", "48000", "-ac", "2", "-t", _fmt(seconds),
                              "-max_muxing_queue_size", "2048", "-progress", "pipe:1", "-stats_period", "0.2", temporary]
+                arguments = prefix + input_args + output_args
+                if (platform_compat.is_windows() and not packed_inputs and
+                        _windows_command_units([_tool('ffmpeg')[0], *arguments]) > 32767):
+                    if progress:
+                        progress(0.0, 'Preparing inputs for a large timeline…')
+                    input_args, graph = _pack_export_inputs(input_args, graph, scratch, cancel)
+                    graph_path.write_text(graph, encoding='utf-8')
+                    packed_inputs = True
+                    arguments = prefix + input_args + output_args
                 try:
-                    _execute(arguments, seconds, report, cancel, Path(scratch)/('hardware.log' if hw is not None else 'ffmpeg.log'))
+                    _execute(arguments, seconds, report, cancel, Path(scratch)/('hardware.log' if hw is not None else 'ffmpeg.log'),
+                             **({'cwd': scratch} if packed_inputs else {}))
                     break
                 except RenderCancelled:
                     raise

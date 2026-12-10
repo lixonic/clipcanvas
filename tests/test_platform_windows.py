@@ -1,5 +1,9 @@
 """Cross-platform Windows compatibility and packaging tests (runnable on Linux and Windows)."""
+import json
 import os
+import subprocess
+import sys
+import zipfile
 from pathlib import Path
 import struct
 import tempfile
@@ -251,6 +255,59 @@ class PlatformWindowsTests(unittest.TestCase):
             d3d_sink.set_rank.assert_not_called()
         finally:
             platform_compat._gst_configured = saved
+
+    def test_worker_json_roundtrips_malayalam_over_ansi_pipe(self):
+        result = subprocess.check_output([
+            sys.executable, '-c',
+            "import sys; sys.stdout.reconfigure(encoding='cp1252'); "
+            "from clipcanvas.captions import _emit; _emit({'text': 'മലയാളം'})",
+        ], cwd=Path(__file__).resolve().parents[1])
+        self.assertEqual(json.loads(result), {'text': 'മലയാളം'})
+
+    def test_interrupted_embedded_runtime_bootstraps_pip_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            python = root / 'venv' / 'python.exe'
+            python.parent.mkdir()
+            python.touch()
+            cache = root / 'cache'
+            cache.mkdir()
+            with zipfile.ZipFile(cache / 'python-3.12.9-embed-amd64.zip', 'w') as archive:
+                archive.writestr('python.exe', b'embedded')
+            (cache / 'get-pip.py').touch()
+            with mock.patch.object(setup_transcription.shutil, 'which', return_value=None), \
+                 mock.patch.object(setup_transcription.subprocess, 'run', return_value=mock.Mock(returncode=1)) as run:
+                self.assertEqual(setup_transcription._windows_speech_python(root, {}), python)
+            self.assertEqual(run.call_args.args[0], [str(python), str(cache / 'get-pip.py')])
+
+    def test_packed_export_preserves_frames_and_sound_across_transition(self):
+        from clipcanvas import model
+        binary, env = engine._tool('ffmpeg')
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            source = root / 'source.mkv'
+            subprocess.run([binary, '-loglevel', 'error', '-f', 'lavfi', '-i',
+                            'testsrc2=size=96x64:rate=25:duration=1', '-f', 'lavfi', '-i',
+                            'sine=sample_rate=48000:duration=1', '-c:v', 'ffv1', '-c:a',
+                            'pcm_s16le', str(source)], env=env, check=True)
+            project = model.new_project(96, 64)
+            for index in range(17):
+                clip = model.new_clip(source)
+                clip.update({'in': .08, 'out': .40 + (index % 2) * .04})
+                project['clips'].append(clip)
+            project['clips'][15].update(transition='fade', transition_duration=.12)
+            args, graph, _ = engine._graph(project, scratch=d)
+            packed, packed_graph = engine._pack_export_inputs(args, graph, d, None)
+            self.assertEqual(packed.count('-i'), 2)
+
+            def decoded_hash(inputs, filters):
+                script = root / 'compare.txt'
+                script.write_text(filters, encoding='utf-8')
+                return subprocess.check_output([binary, '-v', 'error', '-filter_complex_threads', '1',
+                    *inputs, *engine.filter_complex_script_args(script), '-map', '[outvideo]',
+                    '-map', '[outaudio]', '-threads', '1', '-f', 'streamhash', '-'], env=env, cwd=d)
+
+            self.assertEqual(decoded_hash(args, graph), decoded_hash(packed, packed_graph))
 
     def test_speech_subprocesses_strip_bundled_pythonhome_and_pythonpath(self):
         with mock.patch.dict(os.environ, {"PYTHONHOME": "/bundle", "PYTHONPATH": "/bundle"}, clear=False):

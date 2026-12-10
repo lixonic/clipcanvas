@@ -164,6 +164,8 @@ jobs:
               }
           }
 
+          $smoke = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'ClipCanvas smoke')
+          Set-Location $smoke.FullName
           & "$root\bin\python.exe" -c @"
           import sys
           import tempfile
@@ -179,12 +181,13 @@ jobs:
               assert Gst.ElementFactory.find(plugin) is not None, f'Missing GStreamer element: {plugin}'
           svg_pixbuf = GdkPixbuf.Pixbuf.new_from_file(str(Path(r'$root') / 'packaging' / 'clipcanvas.svg'))
           assert svg_pixbuf is not None and svg_pixbuf.get_width() > 0, 'SVG icon failed to load standalone'
-          if '.' not in sys.path:
-              sys.path.append('.')
-          import build_windows
+          import clipcanvas
+          assert Path(clipcanvas.__file__).resolve().is_relative_to(Path(r'$root')), clipcanvas.__file__
+          import runpy
+          pe_imports = runpy.run_path(r'${env:GITHUB_WORKSPACE}\build_windows.py')['pe_imports']
           exe = Path(r'$root') / 'ClipCanvas.exe'
           assert exe.is_file(), f'Missing {exe}'
-          exe_imports = build_windows.pe_imports(exe)
+          exe_imports = pe_imports(exe)
           assert not any(d.lower().startswith(('libgcc', 'libwinpthread', 'libstdc++')) for d in exe_imports), exe_imports
           from clipcanvas import bundled_fonts, engine, model, visuals, watermark
           import cairo
@@ -198,6 +201,8 @@ jobs:
               proj = model.new_project(320, 180)
               proj['clips'] = [model.new_card('#224466', 0.5)]
               proj['captions'] = [model.new_caption('Hello മലയാളം', 0.0, 0.5)]
+              proj['name'] = 'Windows launcher smoke'
+              model.save_project(proj, 'launcher smoke.clip')
               preview = engine.preview_frame(proj, 0.1, preview_edge=0)
               assert len(preview['pixels']) == 320 * 180 * 3
               surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 320, 180)
@@ -208,6 +213,37 @@ jobs:
           print('Standalone Windows bundle smoke test PASSED')
           "@
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Exercise installed launcher and preserve existing file handler
+        shell: pwsh
+        run: |
+          $installer = (Get-ChildItem dist/*-Setup-x64.exe).FullName
+          $app = Join-Path $env:RUNNER_TEMP 'Installed ClipCanvas'
+          $smoke = Join-Path $env:RUNNER_TEMP 'ClipCanvas smoke'
+          $association = 'HKCU:\Software\Classes\.clip'
+          New-Item $association -Force | Out-Null
+          Set-Item $association -Value 'Existing.SmokeHandler'
+          $setup = Start-Process $installer -ArgumentList "/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$app`"" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installer exited with $($setup.ExitCode)" }
+          if ((Get-Item $association).GetValue('') -ne 'Existing.SmokeHandler') { throw 'Installer changed existing file handler' }
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          Set-Location $smoke
+          $exe = Join-Path $app 'ClipCanvas.exe'
+          & $exe 'launcher smoke.clip'
+          $deadline = (Get-Date).AddSeconds(60)
+          do {
+              $editor = Get-Process -Name pythonw -ErrorAction SilentlyContinue | Where-Object {
+                  $_.Path -eq "$app\bin\pythonw.exe" -and $_.MainWindowTitle -like '*Windows launcher smoke*'
+              }
+              if ($editor) { break }
+              Start-Sleep -Milliseconds 500
+          } while ((Get-Date) -lt $deadline)
+          if (-not $editor) { throw 'Installed editor did not open the saved smoke project' }
+          Stop-Process -Id $editor.Id -Force
+          Wait-Process -Id $editor.Id -ErrorAction SilentlyContinue
+          $uninstall = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) { throw "Uninstaller exited with $($uninstall.ExitCode)" }
+          if ((Get-Item $association).GetValue('') -ne 'Existing.SmokeHandler') { throw 'Uninstaller changed existing file handler' }
 
       - name: Verify checksums
         shell: pwsh

@@ -37,7 +37,6 @@ Name: "{group}\Uninstall ClipCanvas"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\ClipCanvas"; Filename: "{app}\ClipCanvas.exe"; IconFilename: "{app}\ClipCanvas.exe"; Tasks: desktopicon
 
 [Registry]
-Root: HKA; Subkey: "Software\Classes\.clip"; ValueType: string; ValueName: ""; ValueData: "ClipCanvas.Project"; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.clip\OpenWithProgids"; ValueType: string; ValueName: "ClipCanvas.Project"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.clipcanvas"; ValueType: string; ValueName: ""; ValueData: "ClipCanvas.Project"; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.clipcanvas\OpenWithProgids"; ValueType: string; ValueName: "ClipCanvas.Project"; ValueData: ""; Flags: uninsdeletevalue
