@@ -257,6 +257,68 @@ class VisualRenderTests(unittest.TestCase):
         self.assertGreater(red[0], 180)
         self.assertLess(red[1], 80)
 
+    def test_overlay_sound_plays_in_live_windowed_export_and_audition(self):
+        import array
+        from clipcanvas import lazy_preview
+        loud = self.root/'loud-overlay-all.mp4'
+        subprocess.run([self.ffmpeg, '-v', 'error', '-y', '-filter_threads', '1',
+                        '-f', 'lavfi', '-i', 'color=c=red:s=320x180:r=30:d=1.2',
+                        '-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=48000:duration=1.2',
+                        '-c:v', 'libx264', '-preset', 'ultrafast', '-threads', '1',
+                        '-c:a', 'aac', '-shortest', str(loud)], env=self.env, check=True)
+        p = self.project()
+        p['clips'][0]['volume'] = 0
+        # Overlay extends past source duration so its last frame freezes; fade exceeds source duration.
+        layer = model.new_visual(loud, kind='video', start=0.0, end=2.0)
+        layer.update(width=.6, height=.6, fit='fill', fade_out=1.5)
+        p['layers'] = [layer]
+
+        def wav_peak(path):
+            with wave.open(str(path)) as handle:
+                samples = array.array('h')
+                samples.frombytes(handle.readframes(handle.getnframes()))
+            return max((abs(sample) for sample in samples), default=0)
+
+        def pcm_peak(raw):
+            samples = array.array('h')
+            samples.frombytes(raw[:len(raw) - (len(raw) % 2)])
+            return max((abs(sample) for sample in samples), default=0)
+
+        # 1. Graph uses -vn on overlay soundtrack input and omits zero-sample adelay.
+        with tempfile.TemporaryDirectory() as scratch:
+            args, graph, _ = engine._graph(p, preview=True, scratch=scratch)
+            self.assertIn('-vn', args)
+            self.assertNotIn('adelay=0S', graph)
+
+        # 2. Export (MP4) includes overlay audio.
+        exported = self.root/'overlay-export.mp4'
+        engine.render(p, exported)
+        exported_wav = self.root/'overlay-export.wav'
+        subprocess.run([self.ffmpeg, '-v', 'error', '-y', '-i', str(exported), '-vn',
+                        '-c:a', 'pcm_s16le', '-ar', '48000', '-ac', '2', str(exported_wav)],
+                       env=self.env, check=True)
+        self.assertGreater(wav_peak(exported_wav), 1000)
+
+        # 3. Continuous live_stream includes overlay audio (at start=0 and seeked).
+        for st in (0.0, 0.4):
+            mkv = self.root/f'overlay-live-{st}.mkv'
+            mkv.write_bytes(b''.join(engine.live_stream(p, start=st, cancel=threading.Event())))
+            wav = self.root/f'overlay-live-{st}.wav'
+            subprocess.run([self.ffmpeg, '-v', 'error', '-y', '-i', str(mkv), '-vn',
+                            '-c:a', 'pcm_s16le', '-ar', '48000', '-ac', '2', str(wav)],
+                           env=self.env, check=True)
+            self.assertGreater(wav_peak(wav), 1000)
+
+        # 4. Windowed lazy_preview.audio includes overlay audio (at start=0 and seeked).
+        for st in (0.0, 0.4):
+            raw = b''.join(lazy_preview.audio(p, st, threading.Event()))
+            self.assertGreater(pcm_peak(raw), 1000)
+
+        # 5. Voice effects audition clamps overlong fade cleanly and succeeds.
+        audition = self.root/'overlay-audition.wav'
+        engine.render_track_sample(layer, audition, with_effects=True, audible_length=1.2)
+        self.assertGreater(wav_peak(audition), 1000)
+
 
 if __name__ == '__main__':
     unittest.main()

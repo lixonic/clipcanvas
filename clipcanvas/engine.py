@@ -421,6 +421,27 @@ def _overlay_grade(item, scratch, number):
     return (',' + ','.join(grade)) if grade else ''
 
 
+def _overlay_framing(item, metadata, bw, bh, scratch, number):
+    """Scale, grade and pad/crop an overlay video cleanly into its target box."""
+    fit = 'decrease' if item.get('fit', 'fit') == 'fit' else 'increase'
+    grade = _overlay_grade(item, scratch, number)
+    sar = metadata.get('sample_aspect_ratio', 1) or 1
+    src_w = max(2, math.trunc(metadata.get('width', bw) * sar / 2) * 2)
+    src_h = max(2, int(metadata.get('height', bh) or bh))
+    scale_factor = (min if fit == 'decrease' else max)(bw / src_w, bh / src_h)
+    if (scale_factor < 1.0 and bw >= 2 and bh >= 2
+            and src_w * scale_factor >= 4 and src_h * scale_factor >= 4):
+        # Downscale in YUV before grading/RGBA so 1080p/4K overlays keep live playback smooth.
+        framing = f'scale=trunc(iw*sar/2)*2:ih,setsar=1,scale={bw}:{bh}:force_original_aspect_ratio={fit}:force_divisible_by=2{grade},format=rgba'
+    else:
+        framing = f'scale=trunc(iw*sar/2)*2:ih,setsar=1{grade},format=rgba,scale={bw}:{bh}:force_original_aspect_ratio={fit}'
+    if fit == 'decrease':
+        framing += f',pad={bw}:{bh}:(ow-iw)/2:(oh-ih)/2:color=0x00000000'
+    else:
+        framing += f',crop={bw}:{bh}:(iw-ow)/2:(ih-oh)/2'
+    return framing
+
+
 def _stop(process, *, immediate=False):
     if process.poll() is not None:
         return
@@ -700,7 +721,7 @@ def _wipe_mask(item, progress):
 
 
 def _animated_visual(project, item, number, args, filters, width, height, fps, length, scratch, cancel=None,
-                     stream_start=None, stream_end=None):
+                     stream_start=None, stream_end=None, video_threads=1):
     from . import animations, visuals
     import cairo
     item_start = float(item['start'])
@@ -752,12 +773,9 @@ def _animated_visual(project, item, number, args, filters, width, height, fps, l
         else:
             source_in = max(0.0, metadata['duration'] - 0.1)
             available = min(metadata['duration'] - source_in, 0.1)
-        args += ['-threads', '1', '-ss', _fmt(source_in), '-t', _fmt(available), '-i', item['path']]
+        args += ['-threads', str(max(1, int(video_threads))), '-ss', _fmt(source_in), '-t', _fmt(available), '-i', item['path']]
         bw, bh = max(1, round(width*item['width'])), max(1, round(height*item['height']))
-        fit = 'decrease' if item.get('fit', 'fit') == 'fit' else 'increase'
-        grade = _overlay_grade(item, scratch, number)
-        framing = f'scale=trunc(iw*sar/2)*2:ih,setsar=1{grade},format=rgba,scale={bw}:{bh}:force_original_aspect_ratio={fit}'
-        framing += (f',pad={bw}:{bh}:(ow-iw)/2:(oh-ih)/2:color=0x00000000' if fit == 'decrease' else f',crop={bw}:{bh}:(iw-ow)/2:(ih-oh)/2')
+        framing = _overlay_framing(item, metadata, bw, bh, scratch, number)
         filters.append(f'[{index}:{metadata["video_index"]}]{framing},setpts=(PTS-STARTPTS)/{_fmt(speed)},fps={_fmt(fps)},tpad=stop_mode=clone:stop_duration={_fmt(eff_length)},trim=duration={_fmt(eff_length)},settb=AVTB,setpts=PTS-STARTPTS+{_fmt(eff_start)}/TB[{source}]')
         if blur:
             sharp = source+'sharp'
@@ -867,7 +885,7 @@ def _caption_stream(project, scratch, width, height, total, cancel=None, prefix=
 
 
 def _visual_graph(project, args, filters, video, width, height, fps, total, scratch, cancel=None,
-                  window_start=0.0, window_end=None):
+                  window_start=0.0, window_end=None, video_threads=1):
     """Append ordered transparent layers without interpreting user text as code."""
     windowed = window_start > 0 or window_end is not None
     ws = max(0.0, float(window_start))
@@ -902,6 +920,7 @@ def _visual_graph(project, args, filters, video, width, height, fps, total, scra
                     project, item, number, args, filters, width, height, fps, length, scratch, cancel,
                     stream_start=eff_start if windowed else None,
                     stream_end=eff_end if windowed else None,
+                    video_threads=video_threads,
                 )
             except RenderCancelled: raise
             except Exception as error:
@@ -931,15 +950,9 @@ def _visual_graph(project, args, filters, video, width, height, fps, total, scra
             else:
                 source_in = max(0.0, metadata['duration'] - 0.1)
                 available = min(metadata['duration'] - source_in, 0.1)
-            args += ['-threads', '1', '-ss', _fmt(source_in), '-t', _fmt(available), '-i', item['path']]
+            args += ['-threads', str(max(1, int(video_threads))), '-ss', _fmt(source_in), '-t', _fmt(available), '-i', item['path']]
             bw = max(1, round(width*item['width']));bh = max(1, round(height*item['height']))
-            fit = 'decrease' if item.get('fit', 'fit') == 'fit' else 'increase'
-            grade = _overlay_grade(item, scratch, number)
-            framing = f'scale=trunc(iw*sar/2)*2:ih,setsar=1{grade},format=rgba,scale={bw}:{bh}:force_original_aspect_ratio={fit}'
-            if fit == 'decrease':
-                framing += f',pad={bw}:{bh}:(ow-iw)/2:(oh-ih)/2:color=0x00000000'
-            else:
-                framing += f',crop={bw}:{bh}:(iw-ow)/2:(ih-oh)/2'
+            framing = _overlay_framing(item, metadata, bw, bh, scratch, number)
             parts = [f'[{next_input}:{metadata["video_index"]}]{framing}',
                      f'setpts=(PTS-STARTPTS)/{_fmt(speed)}', f'fps={_fmt(fps)}',
                      f'tpad=stop_mode=clone:stop_duration={_fmt(eff_length)}', f'trim=duration={_fmt(eff_length)}']
@@ -1391,6 +1404,8 @@ def _graph(project, preview=False, scratch=None, audio_only=False, cancel=None, 
         if not metadata["has_audio"]:
             raise RenderError(f"{Path(track['path']).name} has no audio stream.")
         source_args, source_trim = _audio_input(track, metadata)
+        if metadata.get("has_video"):
+            source_args = [value for arg in source_args for value in (['-vn', arg] if arg == '-i' else [arg])]
         args += source_args
         if source_trim:source_trim += 'asetpts=PTS-STARTPTS,'
         parts = [f"[{index}:{metadata['audio_index']}]{source_trim}aresample=48000",
@@ -1400,7 +1415,10 @@ def _graph(project, preview=False, scratch=None, audio_only=False, cancel=None, 
         # Give the delayed sample sequence an explicit zero origin. With tempo
         # conversion/padding, inherited timestamps can otherwise cause amix to
         # discard the leading silence and start this independent track early.
-        parts.extend([f"adelay={round(start*48000)}S:all=1", "asetpts=N/SR/TB",
+        delay_samples = round(start * 48000)
+        if delay_samples > 0:
+            parts.append(f"adelay={delay_samples}S:all=1")
+        parts.extend(["asetpts=N/SR/TB",
                       f"apad=whole_dur={_fmt(total)}", f"atrim=duration={_fmt(total)}"])
         filters.append(",".join(parts) + f"[music{offset}]")
         mix_labels.append(f"music{offset}")
@@ -1420,7 +1438,7 @@ def _graph(project, preview=False, scratch=None, audio_only=False, cancel=None, 
             vis_total = max(total, float(window_end)) if window_end is not None else total
             vis_end = vis_total if window_end is None else min(vis_total, float(window_end))
         video = _visual_graph(project, args, filters, video, width, height, fps, vis_total, scratch, cancel,
-                              window_start=vis_start, window_end=vis_end)
+                              window_start=vis_start, window_end=vis_end, video_threads=video_threads)
         if frame_range is not None:
             start_frame = round((origin + skip) * fps) if (origin or skip) else 0
             drop = max(0, int(frame_range[0]) - start_frame)
@@ -2029,11 +2047,13 @@ def _audition_source(item):
     if source_out - source_in < 0.04:
         source_out = min(float(item['duration']), source_in + 0.04)
     identity = item.get('id') or 'overlay'
+    max_fade = max(0.0, (source_out - source_in) / speed)
     audio = {
         'id': identity, 'lane_id': identity, 'path': item['path'],
         'duration': float(item['duration']), 'in': source_in, 'out': source_out,
         'start': 0.0, 'volume': float(item.get('volume', 1)), 'speed': speed,
-        'fade_in': float(item.get('fade_in', 0)), 'fade_out': float(item.get('fade_out', 0)),
+        'fade_in': min(float(item.get('fade_in', 0)), max_fade),
+        'fade_out': min(float(item.get('fade_out', 0)), max_fade),
         'transition_fade_in': 0.0, 'transition_fade_out': 0.0,
     }
     if item.get('audio_effects'):

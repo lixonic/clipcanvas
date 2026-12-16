@@ -664,6 +664,11 @@ class Timeline(Gtk.DrawingArea):
         elif d['edge']=='right':edited['end']=max(item['start']+.04,item['end']+delta)
         else:
             edited['start']=max(0,item['start']+delta);edited['end']=edited['start']+item['end']-item['start']
+        if edited.get('kind')=='video':
+            span=max(0.0,float(edited['end'])-float(edited['start']))
+            limit=max(span,span/float(edited.get('speed',1) or 1))
+            for key in ('fade_in','fade_out'):
+                if key in edited:edited[key]=min(float(edited[key]),limit)
         return edited
 
     def paint_clip(self,cr,clip,index,x,y,width,height,selected=False):
@@ -1214,7 +1219,7 @@ class ClipCanvasWindow(Gtk.Window):
         self.edit_button=ui_theme.icon_button('document-properties-symbolic',lambda:self.open_properties('Timing'),'Timing, image duration and motion, or playback speed',label='Edit')
         self.picture_button=ui_theme.icon_button('image-x-generic-symbolic',lambda:self.open_properties('Picture'),'Crop, zoom, saturation, rotate, flip and picture fades',label='Picture')
         self.color_button=ui_theme.icon_button('applications-graphics-symbolic',self.edit_color_grading,'Grade clip color with before/after preview',label='Color')
-        self.sound_button=ui_theme.icon_button('audio-volume-high-symbolic',lambda:self.open_properties('Sound'),'Volume and audio fade in/out',label='Audio')
+        self.sound_button=ui_theme.icon_button('audio-volume-high-symbolic',lambda:self.open_properties('Audio' if 'Audio' in self.property_pages else 'Sound'),'Volume and audio fade in/out',label='Audio')
         self.context_actions=box(Gtk.Orientation.HORIZONTAL,4)
         for item in (self.edit_button,self.picture_button,self.color_button,self.sound_button):self.context_actions.pack_start(item,False,False,0)
         self.context_toolbar.pack_start(self.context_actions,False,False,0)
@@ -2242,7 +2247,9 @@ class ClipCanvasWindow(Gtk.Window):
         at=self.playhead;self.checkpoint();self.project=candidate;self.selection=selection
         self.selected=workflow.selected_items(candidate,selection)[0][:2]
         for group,_,item in self.selection_items():
-            if group=='layers':self.layer_tools.load_asset(item)
+            if group=='layers':
+                self.layer_tools.load_asset(item)
+                if item.get('kind')=='video':self.load_asset(item,'clips')
             elif group in ('clips','audio'):self.load_asset(item,group)
         self.changed();self.seek(at);self.set_status('Timeline selection pasted. Undo restores the previous timeline.')
 
@@ -2556,12 +2563,27 @@ class ClipCanvasWindow(Gtk.Window):
         if kind in ('layers','captions'):
             if kind=='layers' and self.selected_item().get('kind')=='video':
                 picture=group('Picture')
+                action(picture,'Picture…',lambda:self.open_properties('Picture'))
                 action(picture,'Color grading…',self.edit_color_grading)
             audio=group('Audio')
             if kind=='layers' and self.selected_item().get('kind')=='video':
                 action(audio,'Volume and fades…',lambda:self.open_properties('Audio'))
                 action(audio,'Voice effects…',self.edit_voice_effects)
-                action(audio,'Unmute' if self.selected_item().get('volume',1)==0 else 'Mute',self.toggle_mute)
+                targets = [item for _, _, item in sound_items
+                           if self.media_metadata.get(item['path'], {}).get('has_audio') is not False]
+                noise = Gtk.CheckMenuItem(label='Remove noise')
+                enabled_count = sum(bool(item.get('remove_noise')) for item in targets)
+                noise.set_sensitive(bool(targets))
+                noise.set_active(bool(targets) and enabled_count == len(targets))
+                noise.set_inconsistent(0 < enabled_count < len(targets))
+                noise.connect('toggled', lambda entry: self.set_noise_removal(targets, entry.get_active()))
+                audio.append(noise)
+                audio.append(Gtk.SeparatorMenuItem())
+                if count>1:
+                    target='videos' if all(k=='clips' for k,_,_ in sound_items) else 'audio tracks' if all(k=='audio' for k,_,_ in sound_items) else 'items'
+                    action(audio,f'Mute selected {target} ({count})',lambda:self.apply_selected_volume(0),any(item.get('volume',1)>0 for _,_,item in sound_items))
+                    action(audio,f'Unmute selected {target} ({count})',self.unmute_selection,any(item.get('volume',1)==0 for _,_,item in sound_items))
+                else:action(audio,'Unmute' if self.selected_item().get('volume',1)==0 else 'Mute',self.toggle_mute)
                 audio.append(Gtk.SeparatorMenuItem())
             action(audio,'Layer sound…' if kind=='layers' else 'Caption sound…',lambda:self.open_properties('Sound'))
         elif kind in ('clips','audio') and not still:
@@ -2582,7 +2604,7 @@ class ClipCanvasWindow(Gtk.Window):
                 target='videos' if all(k=='clips' for k,_,_ in sound_items) else 'audio tracks' if all(k=='audio' for k,_,_ in sound_items) else 'items'
                 action(audio,f'Mute selected {target} ({count})',lambda:self.apply_selected_volume(0),any(item.get('volume',1)>0 for _,_,item in sound_items))
                 action(audio,f'Unmute selected {target} ({count})',self.unmute_selection,any(item.get('volume',1)==0 for _,_,item in sound_items))
-            else:action(audio,'Unmute' if self.selected_item()['volume']==0 else 'Mute',self.toggle_mute)
+            else:action(audio,'Unmute' if self.selected_item().get('volume',1)==0 else 'Mute',self.toggle_mute)
             if kind=='clips':action(audio,'Extract audio',self.extract_audio,self.extraction_available(self.selected_item()))
 
         if kind in ('clips','layers','captions'):
@@ -2764,7 +2786,8 @@ class ClipCanvasWindow(Gtk.Window):
         except ValueError as error:self.error(str(error));return
         if volume==0:
             for _,_,item in items:
-                if item.get('volume',1)>0:self.mute_volumes[item['id']]=item['volume']
+                level=item.get('volume',1)
+                if level>0:self.mute_volumes[item['id']]=level
         if candidate!=self.project:
             self.checkpoint();self.project=candidate;self.properties_popover.popdown();self.changed()
         try:
@@ -2890,10 +2913,21 @@ class ClipCanvasWindow(Gtk.Window):
         if kind in ('layers','captions'):
             item=self.selected_item()
             if not item['start']+.04<at<item['end']-.04:self.set_status('Place the playhead inside the selected layer.');return
-            import uuid
-            self.checkpoint();clone=copy.deepcopy(item);clone['id']=uuid.uuid4().hex;clone['start']=at;item['end']=at
-            if item.get('kind')=='video':clone['in']=item.get('in',0)+(at-item['start'])*item.get('speed',1)
-            self.project[kind].insert(i+1,clone);self.selected=(kind,i+1);self.selection={(kind,clone['id'])};self.changed();self.seek(at);return
+            candidate=copy.deepcopy(self.project)
+            left=candidate[kind][i];clone=copy.deepcopy(left);clone['id']=uuid.uuid4().hex;clone['start']=at;left['end']=at
+            if left.get('kind')=='video':
+                speed=float(left.get('speed',1) or 1)
+                next_in=float(left.get('in',0))+(at-float(left['start']))*speed
+                clone['in']=min(next_in,max(0.0,float(left['duration'])-.001))
+                left['fade_out']=0.0;clone['fade_in']=0.0
+                left_span=max(0.0,float(left['end'])-float(left['start']))
+                right_span=max(0.0,float(clone['end'])-float(clone['start']))
+                if 'fade_in' in left:left['fade_in']=min(float(left['fade_in']),max(left_span,left_span/speed))
+                if 'fade_out' in clone:clone['fade_out']=min(float(clone['fade_out']),max(right_span,right_span/speed))
+            candidate[kind].insert(i+1,clone)
+            try:model.validate_project(candidate,check_files=False)
+            except ValueError as e:self.set_status(str(e));return
+            self.checkpoint();self.project=candidate;self.selected=(kind,i+1);self.selection={(kind,clone['id'])};self.changed();self.seek(at);return
         try:project=model.split_item(self.project,kind,i,at)
         except ValueError as e:self.set_status(str(e));return
         self.checkpoint();self.project=project;self.selected=(kind,i+1);self.selection={(kind,project[kind][i+1]['id'])};self.changed()
@@ -2976,7 +3010,7 @@ class ClipCanvasWindow(Gtk.Window):
                     else:
                         if path not in self.media_metadata:GLib.idle_add(self.media_info_ready,path,engine.probe(path))
                         target=self.temp/(hashlib.sha256(path.encode()).hexdigest()+'.jpg')
-                        engine.thumbnail(path,str(target),at=item['in'],width=480,height=480)
+                        engine.thumbnail(path,str(target),at=item.get('in',0),width=480,height=480)
                     GLib.idle_add(self.asset_ready,path,kind,str(target))
                 else:GLib.idle_add(self.asset_ready,path,kind,engine.waveform(path,cancel=self._asset_cancel))
             except Exception as error:
@@ -3469,7 +3503,9 @@ class ClipCanvasWindow(Gtk.Window):
             self.layer_tools.assets.clear()
             for asset in project.get('assets',[]):
                 self.load_asset({**asset,'in':0},'audio' if asset['kind']=='audio' else 'clips')
-            for item in project.get('layers',[]):self.layer_tools.load_asset(item)
+            for item in project.get('layers',[]):
+                self.layer_tools.load_asset(item)
+                if item.get('kind')=='video':self.load_asset(item,'clips')
             self.set_status('Media relinked. Save the project to keep the new locations.');return False
         def work():
             try:

@@ -617,6 +617,10 @@ def load_project(path):
                                        "opacity": 1.0, "fit": "fit", "in": 0.0,
                                        "speed": 1.0}.items():
                         item.setdefault(key, value)
+                    if item.get("kind") == "video":
+                        for key, value in {"volume": 1.0, "fade_in": 0.0,
+                                           "fade_out": 0.0, "saturation": 1.0}.items():
+                            item.setdefault(key, value)
         captions = project.get("captions")
         if isinstance(captions, list):
             for item in captions:

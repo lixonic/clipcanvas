@@ -164,20 +164,25 @@ def edit_voice_effects(owner,page='Echo'):
     if owner.busy or not item or (kind not in ('clips','audio') and not overlay):return
     if kind in ('clips','audio') and model.is_still(item):return
     targets=[]
-    for kind,index,selected in owner.selected_sound_items():
+    for group,index,selected in owner.selected_sound_items():
         metadata=owner.media_metadata.get(selected['path'])
         if metadata is None:
             try:metadata=engine.probe(selected['path'])
             except engine.RenderError as error:owner.error(str(error));return
         if metadata.get('has_audio'):
-            targets.append((kind,index,selected))
+            targets.append((group,index,selected))
     if not targets:
         owner.set_status('The selection has no audio.');return
     kind,index,item=next((entry for entry in targets if entry[:2]==owner.selected),targets[0])
     selection={(group,selected['id']) for group,_,selected in targets}
     at=owner.playhead
-    if overlay:
-        length=max(0.04, float(item['end'])-float(item['start']))
+    if kind=='layers':
+        speed=float(item.get('speed',1) or 1)
+        span=max(0.0,float(item['end'])-float(item['start']))
+        source_rem=max(0.0,(float(item['duration'])-float(item.get('in',0)))/speed)
+        timeline_rem=max(0.0,model.project_duration(owner.project)-float(item['start']))
+        audible=min(span,source_rem,timeline_rem) if timeline_rem>0 else min(span,source_rem)
+        length=max(0.04,audible)
     else:
         length=model.clip_duration(item)
         if kind=='audio':length=max(0,min(length,model.project_duration(owner.project)-item.get('start',0)))

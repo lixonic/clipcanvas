@@ -6,7 +6,7 @@ from pathlib import Path
 import gi
 gi.require_version('Gtk','3.0')
 from gi.repository import Gtk,Gdk,GLib,Pango,GdkPixbuf
-from . import model,engine,ui_theme
+from . import audio_effects,model,engine,ui_theme
 from .effect_ui import AnimationEditor,SoundEditor,page_tabs
 
 
@@ -348,8 +348,8 @@ class LayerTools:
         title.get_style_context().add_class('section');w.inspector.pack_start(title,False,False,0)
         stack=Gtk.Stack();stack.set_hhomogeneous(False);stack.set_vhomogeneous(False);w.properties_stack=stack
         tab_slot=row_box();w.inspector.pack_start(tab_slot,False,False,0);w.inspector.pack_start(stack,True,True,0)
-        def page(name):
-            box=row_box();box.set_border_width(12);stack.add_titled(box,name,name);w.property_pages[name]=len(w.property_pages);return box
+        def page(name,title=None):
+            box=row_box();box.set_border_width(12);stack.add_titled(box,name,title or name);w.property_pages[name]=len(w.property_pages);return box
         timing=page('Timing');self.spin(timing,'start','Appears at (s)',item.get('start',0),0,86400,.05);self.spin(timing,'end','Disappears at (s)',item.get('end',3),.04,86400,.05)
         if kind=='layers':
             full_video=action('Fit to full video',self.overlay_full_video)
@@ -381,8 +381,10 @@ class LayerTools:
             soundtrack=page('Audio')
             self.spin(soundtrack,'volume','Volume (%)',item.get('volume',1)*100,0,200,1,100)
             span=max(.04,item['end']-item['start'])
-            self.spin(soundtrack,'fade_in','Fade audio in (s)',item.get('fade_in',0),0,span,.05)
-            self.spin(soundtrack,'fade_out','Fade audio out (s)',item.get('fade_out',0),0,span,.05)
+            fade_max=max(span,span/float(item.get('speed',1) or 1),float(item.get('fade_in',0)),float(item.get('fade_out',0)))
+            self.spin(soundtrack,'fade_in','Fade audio in (s)',item.get('fade_in',0),0,fade_max,.05)
+            self.spin(soundtrack,'fade_out','Fade audio out (s)',item.get('fade_out',0),0,fade_max,.05)
+            soundtrack.pack_start(caption(audio_effects.summary(item)),False,False,0)
             soundtrack.pack_start(action('Voice effects…',w.edit_voice_effects),False,False,0)
             soundtrack.pack_start(caption('This is the overlay’s own soundtrack. Muting the video row above does not mute it. Voice effects match a timeline clip: Amplify, Tone, Echo and Compressor.'),False,False,0)
         animate=page('Animate')
@@ -393,7 +395,7 @@ class LayerTools:
         if kind=='captions':
             self.all_caption_animation=Gtk.CheckButton(label='Apply animation to all captions')
             animate.pack_start(self.all_caption_animation,False,False,0)
-        sound=page('Sound');self.sound_editor=SoundEditor(w,item.get('sound_effect'));sound.pack_start(self.sound_editor,False,False,0)
+        sound=page('Sound','Sound FX' if kind=='layers' and item['kind']=='video' else 'Sound');self.sound_editor=SoundEditor(w,item.get('sound_effect'));sound.pack_start(self.sound_editor,False,False,0)
         tab_slot.pack_start(page_tabs(stack),False,False,0)
         w.inspector.show_all();stack.set_visible_child_name('Timing')
 
