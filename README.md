@@ -1,38 +1,36 @@
-# ClipCanvas 0.28.0
+<p align="center"><img src="packaging/clipcanvas.svg" width="128" alt="ClipCanvas icon"></p>
 
-A fast desktop video editor for Ubuntu and Windows. Pick a canvas, arrange clips, add transitions, captions, color grades, and audio layers, and export cleanly without watermarks.
+# ClipCanvas
 
-> **Platform status:** Native Ubuntu 24.04 (`.deb`) and Windows 10/11 x64 (`Setup.exe` and portable `.zip`) builds via GTK 3 + FFmpeg.
+Fast and powerful video editing for Ubuntu Linux. Free, open source, and always yours.
 
-![Portrait workspace on a 1080×1920 reel, with the media library, a spoken-word caption, and the timeline](docs/images/workspace-portrait-0.28.0.png)
+ClipCanvas has the editing tools you need — color grading, transitions, multi-lane audio, speech noise removal, watermark Magic Fill, word-highlighted captions with Malayalam support, and exports in landscape, portrait, or square — in a lightweight ~5 MB native GTK app that plays 4K in realtime on the GPU, with no proxies, buffering, or watermarks.
 
-![Landscape workspace on a 1920×1080 project, with fades, an audio lane, and a highlighted caption](docs/images/workspace-landscape-0.28.0.png)
+Because it's open source, you can clone the repository and add, remove, or modify any feature to fit your workflow.
 
----
+![ClipCanvas landscape workspace on a 1920×1080 project, with transitions, fades, an audio lane, and a highlighted caption](docs/images/workspace-landscape-0.28.0.png)
 
-Right-click a timeline video or audio clip and choose **Audio → Remove noise** to bring speech forward. Click again to restore the original mix. The speech model ships with the installer.
+## Installation
 
-## Install on Ubuntu
-
-1. Download [`clipcanvas_0.28.0_all.deb`](installers/ubuntu/clipcanvas_0.28.0_all.deb) ([SHA-256 checksum](installers/ubuntu/SHA256SUMS.txt)). On GitHub, use **Download raw file**.
+1. Download [`clipcanvas_0.29.0_all.deb`](installers/ubuntu/clipcanvas_0.29.0_all.deb) ([SHA-256 checksum](installers/ubuntu/SHA256SUMS.txt)) — on GitHub, click **Download raw file**.
    *(Recent CI builds are also available under [GitHub Actions artifacts](https://github.com/lixonic/clipcanvas/actions) for 14 days.)*
-2. Double-click the `.deb` file in your software installer, or run:
+2. Double-click the `.deb` file in Ubuntu's app installer, or run:
 
    ```sh
-   sudo apt install ./clipcanvas_0.28.0_all.deb
+   sudo apt install ./clipcanvas_0.29.0_all.deb
    ```
 
 3. Launch **ClipCanvas** from the Ubuntu applications menu (or run `clipcanvas`).
 
-First-time installation fetches standard Ubuntu dependencies (GTK 3, GStreamer, FFmpeg). Automatic captions perform a one-time speech model download.
+First-time installation uses standard Ubuntu packages (GTK 3, GStreamer, FFmpeg). Speech noise removal ships built in; automatic captions perform a one-time speech model download.
 
 To uninstall later, use Ubuntu's app manager or run `sudo apt remove clipcanvas`. Your media, projects, and exports remain untouched.
 
-## Install on Windows (Windows 10 / 11 x64)
+### Dedicated Portrait (9:16) Reels & Shorts Workspace
 
-1. Download the latest `ClipCanvas-<version>-Setup-x64.exe` installer (or the portable `ClipCanvas-<version>-windows-x64.zip`) from [GitHub Actions artifacts](https://github.com/lixonic/clipcanvas/actions) (or Releases).
-2. Run `ClipCanvas-<version>-Setup-x64.exe` (or extract the `.zip` and launch `ClipCanvas.exe`). GTK 3, GStreamer, FFmpeg, bundled Malayalam fonts, and the Magic Fill module are self-contained inside the bundle—no separate dependencies are needed.
-3. `.clip` and `.clipcanvas` project files associate with ClipCanvas automatically when installed via the setup wizard. To uninstall, use Windows **Settings → Apps**.
+New and reopened `9:16` projects automatically switch to the full-height Portrait workspace:
+
+![ClipCanvas portrait workspace on a 1080×1920 reel, with the media library, a spoken-word caption, and the timeline](docs/images/workspace-portrait-0.28.0.png)
 
 ---
 
@@ -44,7 +42,7 @@ To uninstall later, use Ubuntu's app manager or run `sudo apt remove clipcanvas`
 - **Transitions & visual layers:** 9 illustrated transitions (including **Apply to all clips**), plus text titles, logos/images, and video overlays with entry/exit animations, opacity, stacking controls, and attached sound cues.
 - **Multi-lane audio & voice effects:** Layer WAV (16/24-bit PCM, 32-bit float), MP3, and other audio across multiple lanes with draggable fades, group volume/mute, audio extraction, pitch-preserving speed (`0.25×–4×`), and built-in voice effects (Amplify, Tone/EQ, Echo, Compressor with A/B audition).
 - **Speech captions:** Generate word-timed captions with automatic language detection or a dedicated **Malayalam** model (with bundled *Noto Sans Malayalam*, *Manjari*, and *Anek Malayalam* fonts). Includes spoken-word yellow highlights, reusable cross-project style presets, and SRT import/export.
-- **Live preview & fast export:** Stream full compositions—including multi-hour timelines with transitions, captions, and sound effects—using bounded picture/audio windowing and selectable **Full / HD / Fast** preview resolutions. Export to **Maximum quality MP4** (with Fast, Balanced, or Efficient speed presets and optional VAAPI hardware encoding) or **Lossless master MKV**.
+- **Realtime 4K GPU preview & fast export:** Play and scrub 4K timelines directly from your original files in realtime via OpenGL GPU compositing (YUV→RGB, color grading, transitions, video overlays, and captions) with a lightweight memory-mapped scrub cache — no proxies or buffering stalls. Export to **Maximum quality MP4** (with Fast, Balanced, or Efficient speed presets and optional VAAPI hardware encoding) or **Lossless master MKV**.
 - **Non-destructive projects:** Projects save as `.clip` files (existing `.clipcanvas` files still open and save in place). Originals are never modified. Includes 30-second crash recovery, missing-media relinking, and **Save portable copy** to bundle a project with its media.
 
 ---
@@ -89,27 +87,21 @@ To uninstall later, use Ubuntu's app manager or run `sudo apt remove clipcanvas`
 
 - **Originals stay safe:** Edits are non-destructive; exports always read your original media at the project canvas size.
 - **Overlay timing:** Layer, caption, and soundtrack timestamps stay fixed when you move or resize base clips—double-check their alignment after rearranging the main sequence.
-- **Heavy timelines:** Live preview computes effects on the CPU. If playback stutters, switch to **HD/Fast preview** or use **Project → Render smooth preview…**.
+- **GPU preview with automatic fallback:** Live preview and scrubbing run natively on OpenGL (`Gtk.GLArea`) without generating MP4 proxies. Specialty CPU-only filters (Crayon, Match & Move, or active watermark repair) automatically use the full FFmpeg composition stream, or you can use **Project → Render smooth preview…**.
 - **Scope:** Focused on direct timeline editing—no stock library, templates, collaboration, caption translation, or animated GIF layers.
 
 ---
 
 ## Run or Build from Source
 
-On Ubuntu, ClipCanvas uses the system Python (`/usr/bin/python3`) with GTK 3, GStreamer, and FFmpeg (see [`CONTRIBUTING.md`](CONTRIBUTING.md) for the exact `apt` dependency list and test instructions).
+ClipCanvas uses Ubuntu's system Python (`/usr/bin/python3`) with GTK 3, GStreamer, and FFmpeg (see [`CONTRIBUTING.md`](CONTRIBUTING.md) for the exact `apt` dependency list and test instructions).
 
 ```sh
-# Run directly from the repository (Ubuntu)
+# Run directly from the repository
 /usr/bin/python3 -m clipcanvas
 
 # Build a .deb installer and source archive (no sudo required)
 /usr/bin/python3 build_deb.py --output-dir ./dist
-```
-
-On Windows, build a standalone bundle and Inno Setup installer from an **MSYS2 UCRT64** shell (with `mingw-w64-ucrt-x86_64-{python,python-gobject,python-cairo,gtk3,librsvg,webp-pixbuf-loader,gstreamer,gst-plugins-base,gst-plugins-good,gst-plugins-bad,gst-libav,ffmpeg,gcc,adwaita-icon-theme}` installed):
-
-```sh
-python build_windows.py --output-dir ./dist
 ```
 
 Released under the MIT License ([`LICENSE`](LICENSE)).

@@ -1,31 +1,24 @@
 # Ubuntu installers
 
-`clipcanvas_0.28.0_all.deb` is the current native Ubuntu 24.04 prototype. It adds a
-saved media library, group selection/clipboard/Delete, Ctrl+wheel timeline zoom,
-remembered folders/audio settings, visible project controls and a bigger Play
-button. Group volume and Mute selected videos/audio are included in 0.9.1.
-Version 0.9.2 adds shared audio lanes, vertical drag/drop, placement menus and
-splits that remain on the same lane. Version 0.9.3 releases preview decoders
-before export to reduce memory use while keeping export quality unchanged.
-See [memory use and validation](../../docs/EXPORT-MEMORY.md).
-Version 0.9.4 presents the picture and white playhead in the same GTK paint
-cycle and reduces timeline drawing work during playback. See [timing validation](../../docs/LIVE-PREVIEW.md).
-The playback line follows displayed frames and silent scrubbing seeks
-into the active source. Earlier installers remain for historical reference.
+`clipcanvas_0.29.0_all.deb` is the current native Ubuntu 24.04 release. It adds the
+OpenGL Realtime 4K GPU Preview Engine (`Gtk.GLArea` + `libepoxy`, no proxies or
+buffering stalls), a background memory-mapped scrub cache, overlay video audio &
+color grading, and drops Windows packaging/CI in favor of native Ubuntu Linux.
 
 Download the `.deb` and `SHA256SUMS.txt`; on GitHub choose **Download raw file**.
 
 ```sh
-sudo apt install ./clipcanvas_0.28.0_all.deb
+sudo apt install ./clipcanvas_0.29.0_all.deb
 ```
 
 Save and reopen an already-running ClipCanvas session after upgrading. Installation
-may fetch Ubuntu dependencies. Automatic captions initially download their private
-runtime/model, then run offline. See [caption setup](../../docs/CAPTIONS.md).
+fetches standard Ubuntu dependencies (GTK 3, GStreamer, FFmpeg, Pillow). Automatic
+captions initially download their private runtime/model, then run offline. See
+[caption setup](../../docs/CAPTIONS.md).
 
 See [workflow validation](../../docs/EDITOR-WORKFLOW.md). Build with
 `/usr/bin/python3 build_deb.py --output-dir dist`; GitHub Actions provides temporary
-artifacts. Windows and external provider/API/MCP work remain pending.
+artifacts. Earlier installers remain for historical reference.
 
 Version 0.26.1 defaults new and reopened 9:16 projects to the Portrait
 workspace, enables direct WAV seeking with voice effects and speed changes, and

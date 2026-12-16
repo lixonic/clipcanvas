@@ -1,13 +1,13 @@
 # Developing ClipCanvas
 
-The current supported development environment is Ubuntu 24.04, Python 3.12,
-GTK 3, Fontconfig, GStreamer and FFmpeg. Windows is a planned target; see
+The supported development and runtime target is Ubuntu Linux (24.04+, Python 3.12,
+GTK 3, OpenGL/libepoxy, Fontconfig, GStreamer, and FFmpeg); see
 [the development plan](docs/DEVELOPMENT-PLAN.md).
 
 ## Dependencies
 
 ```sh
-sudo apt install python3 python3-venv python3-gi python3-cairo python3-gi-cairo \
+sudo apt install python3 python3-venv python3-gi python3-cairo python3-gi-cairo python3-pil \
   gir1.2-gtk-3.0 gir1.2-pango-1.0 gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base \
   gstreamer1.0-plugins-good gstreamer1.0-libav librsvg2-common webp-pixbuf-loader ffmpeg
 ```

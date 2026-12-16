@@ -234,7 +234,8 @@ class AutoProxyTests(unittest.TestCase):
         rows = model.timeline(proj)
         playhead_on_c2 = rows[2]['start'] + 0.1
 
-        with mock.patch.object(preview_cache, 'directory', return_value=cache_dir):
+        with mock.patch.object(preview_cache, 'directory', return_value=cache_dir), \
+             mock.patch.dict(os.environ, {'CLIPCANVAS_REALTIME': '0'}):
             mgr = preview_cache.ProxyManager(on_change=on_change, enabled=True, cpu_count=4)
             try:
                 # 1. Playhead on clip 2 prioritizes heavy_4k60 before heavy_4k25; light stays original.
@@ -314,7 +315,8 @@ class AutoProxyTests(unittest.TestCase):
         mutated = root / 'mutated.mp4'
         shutil.copyfile(self.heavy_4k25, mutated)
 
-        with mock.patch.object(preview_cache, 'directory', return_value=cache_dir):
+        with mock.patch.object(preview_cache, 'directory', return_value=cache_dir), \
+             mock.patch.dict(os.environ, {'CLIPCANVAS_REALTIME': '0'}):
             preview_cache.clear_cache()
 
             # 1. Source modified mid-encode must NOT publish a stale proxy.
@@ -367,7 +369,8 @@ class AutoProxyTests(unittest.TestCase):
         proj['fps'] = 60
         proj['clips'] = [model.new_clip(self.heavy_4k60)]
 
-        with mock.patch.object(preview_cache, 'directory', return_value=cache_dir):
+        with mock.patch.object(preview_cache, 'directory', return_value=cache_dir), \
+             mock.patch.dict(os.environ, {'CLIPCANVAS_REALTIME': '0'}):
             preview_cache.clear_cache()
             session = ScrubSession()
             try:
@@ -410,7 +413,8 @@ class AutoProxyTests(unittest.TestCase):
         self.assertNotIn('preview-video-v1', saved_text)
         self.assertNotIn('proxy-', saved_text)
 
-        with mock.patch.object(preview_cache, 'directory', return_value=cache_dir):
+        with mock.patch.object(preview_cache, 'directory', return_value=cache_dir), \
+             mock.patch.dict(os.environ, {'CLIPCANVAS_REALTIME': '0'}):
             preview_cache.clear_cache()
             # Cold lazy_preview -> used_proxy False.
             m_cold = live_player.PlaybackMetrics(proj, 0.0, 0, True, 'test', preview_mode='auto')
@@ -521,7 +525,8 @@ class AutoProxyUITests(unittest.TestCase):
         cache_dir = self.root / 'ui-cache'
         prefs_dir = self.root / 'ui-prefs'
         rec_dir = self.root / 'ui-rec'
-        with mock.patch.object(preview_cache, 'directory', return_value=cache_dir):
+        with mock.patch.object(preview_cache, 'directory', return_value=cache_dir), \
+             mock.patch.dict(os.environ, {'CLIPCANVAS_REALTIME': '0'}):
             preview_cache.clear_cache()
             w = ClipCanvasWindow(recovery_dir=rec_dir, preferences_dir=prefs_dir)
             w.canvas._pipeline.set_property('volume', 0)

@@ -22,7 +22,7 @@ from gi.repository import Gtk, Gdk, GdkPixbuf, GLib, Pango, PangoCairo
 import cairo
 
 from . import watermark
-from . import model, engine, preview_cache, storage, track_layout, audio_effects, workflow, transitions, visuals, color_grading, platform_compat
+from . import model, engine, preview_cache, storage, track_layout, audio_effects, workflow, transitions, visuals, color_grading, platform_compat, realtime_player, scrub_cache
 from .preferences import Preferences
 from . import __version__
 from .player import VideoCanvas
@@ -1404,6 +1404,17 @@ class ClipCanvasWindow(Gtk.Window):
 
     def schedule_proxies(self):
         if self.closed or not hasattr(self,'proxy_manager'):return
+        # Always index lightweight mmap scrub strips in background for instant 4K scrubbing.
+        cache=scrub_cache.shared()
+        for clip in self.project.get('clips',()):
+            if not model.is_still(clip) and clip.get('path'):
+                cache.schedule(clip['path'])
+        for layer in self.project.get('layers',()):
+            if layer.get('kind')=='video' and layer.get('path'):
+                cache.schedule(layer['path'])
+        # Realtime GPU playback reads original 4K files directly — no MP4 proxies needed.
+        if self.canvas.gl_ready and realtime_player.supports(self.project):
+            return
         self.proxy_manager.schedule(
             self.project,self.playhead,
             preview_mode=self.canvas.preview_edge,
@@ -1499,6 +1510,10 @@ class ClipCanvasWindow(Gtk.Window):
 
     def _preview_status_text(self,playing=False,scrubbing=False,used_proxy=None):
         mode=self.canvas.preview_edge
+        if self.canvas.realtime:
+            if scrubbing:
+                return 'Realtime GPU · Scrubbing'
+            return 'Realtime GPU' if playing else 'Realtime GPU · Paused'
         if scrubbing:
             return 'Scrubbing · Proxy' if used_proxy else 'Scrubbing'
         if self.canvas.live and self.canvas._live is not None:
@@ -3064,7 +3079,7 @@ class ClipCanvasWindow(Gtk.Window):
             text=self._preview_status_text(playing=self.canvas.playing)
             self.preview_label.set_text(text)
             self.preview_label.set_tooltip_text(text+' — exports always use original media.')
-        elif self.preview_label.get_text() in ('Loading preview…','Live preview','Paused preview','Auto · Fast proxy','Auto · HD proxy','Auto · Proxy','Auto · Original (optimizing…)','Live · Full resolution','Paused · Full resolution'):
+        elif self.preview_label.get_text() in ('Loading preview…','Live preview','Paused preview','Auto · Fast proxy','Auto · HD proxy','Auto · Proxy','Auto · Original (optimizing…)','Live · Full resolution','Paused · Full resolution','Realtime GPU','Realtime GPU · Paused','Realtime GPU · Scrubbing'):
             self.preview_label.set_text('Press play to preview')
 
     def playback_error(self,message):
@@ -3130,6 +3145,24 @@ class ClipCanvasWindow(Gtk.Window):
     def start_drag_frame(self):
         if self.closed or not (self._drag_scrubbing or self._scrub_settling) or self._drag_frame_busy or not self._drag_frame_pending:return
         serial,seconds=self._drag_frame_pending;self._drag_frame_pending=None
+        if self.canvas.gl_ready and realtime_player.supports(self.project):
+            self._drag_frame_busy=True
+            def run_gpu_scrub():
+                self._drag_frame_busy=False
+                if self.closed:return False
+                current=serial==self._drag_frame_serial
+                if (current or self._drag_scrubbing) and (self._drag_scrubbing or self._scrub_settling):
+                    fast=bool(self._drag_scrubbing)
+                    if self.canvas.scrub_project(self.project,seconds,fast=fast):
+                        text=self._preview_status_text(scrubbing=fast,used_proxy=False)
+                        self.preview_label.set_text(text)
+                        self.preview_label.set_tooltip_text(text+' — original media decoded directly on GPU.')
+                    if self._scrub_settling and current:
+                        self._scrub_settling=False;self._position_target=None
+                self.start_drag_frame()
+                return False
+            GLib.idle_add(run_gpu_scrub)
+            return
         self._drag_frame_busy=True;cancel=threading.Event();self._drag_frame_cancel=cancel
         snapshot=copy.deepcopy(self.project);duration=model.project_duration(snapshot);preview_edge=self.canvas.preview_edge
         def finish(picture,error):
@@ -3169,7 +3202,10 @@ class ClipCanvasWindow(Gtk.Window):
                 self._scrub_settling=True
                 self.start_drag_frame()
                 return False
-            self.canvas.load_project(self.project,seconds,autoplay=playing)
+            if self.canvas.realtime:
+                self.canvas.seek(seconds)
+            else:
+                self.canvas.load_project(self.project,seconds,autoplay=playing)
             self._position_target=None
             self.update_play_button(playing)
         return False
@@ -3226,7 +3262,11 @@ class ClipCanvasWindow(Gtk.Window):
         start=0 if self.playhead>=model.project_duration(self.project)-.1 else self.playhead
         self.canvas.load_project(self.project,start,autoplay=True)
         self.update_play_button(self.canvas.playing)
-        self.set_status('Live playback. If your project stutters, use Project → Render smooth preview.')
+        if self.canvas.realtime:
+            self.playback_loading(False)
+            self.set_status('Realtime GPU playback — reading original media directly with no proxies or buffering.')
+        else:
+            self.set_status('Live playback. If your project stutters, use Project → Render smooth preview.')
 
     def render_preview(self):
         self.crop_tools.finish(render_frame=False)

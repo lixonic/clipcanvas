@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.29.0 — 2026-12-16
+
+- Add the **Realtime 4K GPU Preview Engine** for Ubuntu Linux (`Gtk.GLArea` + OpenGL 3.3 / ES 3.0 via `libepoxy`):
+  - Play 4K timelines directly from original files in realtime without generating MP4 proxies or waiting for `multiqueue` buffering stalls.
+  - Run planar YUV (`I420`/`NV12`) → RGB colorimetry conversion, primary color grading, saturation, crop/zoom/rotation/flip, picture fades, clip transitions, video overlays, and cached Cairo captions/layers directly on the GPU.
+  - Decode active clips and video overlays in-process with persistent GStreamer decoder pools, 0.85 s cut/overlay lookahead pre-roll, opaque occlusion culling, and a decoupled audio master clock with pause pre-priming.
+  - Add a background memory-mapped indexed scrub cache (`clipcanvas/scrub_cache.py`) with playback priority gating for ~15 ms random-access 4K scrubbing.
+  - Preserve automatic fallback to the FFmpeg composition pipeline for specialty CPU-only filters (Crayon, Match & Move, active watermark repair) and headless/no-GL environments.
+- Refresh [README.md](README.md) with a focused Ubuntu Linux hero presentation and drop Windows packaging, CI, and test files (`build_windows.py`, `.github/workflows/windows.yml`, `packaging/windows/`, `tests/test_platform_windows.py`).
+
 ## 0.28.1 — 2026-12-16
 
 - Overlay video now plays its own soundtrack in preview and export. Muting the clips on the video row does not mute the overlay. The layer can be muted, faded, and given the same voice effects as a timeline clip.

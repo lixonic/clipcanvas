@@ -292,7 +292,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                 w.timeline.press(None,SimpleNamespace(button=1,x=x,y=y))
                 self.assertAlmostEqual(w.playhead,at);self.assertTrue(w.canvas.playing)
                 w.timeline.release(None,SimpleNamespace(x=x,y=y))
-                self.pump(lambda:w.canvas._live is not previous and w.canvas.playing and w.canvas.position()>at)
+                self.pump(lambda:(w.canvas.realtime or w.canvas._live is not previous) and w.canvas.playing and w.canvas.position()>at)
             w.canvas.pause();w.update_play_button(False)
 
             # The prepared-preview seek path uses the same pointer position.
@@ -317,7 +317,8 @@ class DesktopWorkflowTests(unittest.TestCase):
         try:
             w.start_project(160,90);w.project['clips']=[model.new_card(duration=3)]
             w.refresh();w.cancel_scrub()
-            with mock.patch.object(w.scrub_session,'frame',side_effect=frame):
+            with mock.patch.dict(os.environ, {'CLIPCANVAS_REALTIME': '0'}), \
+                 mock.patch.object(w.scrub_session,'frame',side_effect=frame):
                 w.begin_scrub();w.seek(.2);self.pump(entered.is_set)
                 w.seek(.8);release.set();self.pump(second.is_set)
                 self.assertAlmostEqual(w.canvas.position(),.2,'Keep showing completed frames during movement')
