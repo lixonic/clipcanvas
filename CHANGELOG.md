@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.29.1 — 2026-12-16
+
+- Rename the default preview mode dropdown label from **Auto (Smart proxy)** to **Auto (GPU)** and clarify the preview mode tooltip and Project menu cache labels so the UI accurately reflects proxy-free OpenGL realtime playback (with CPU-fallback proxy caching only for non-GPU/specialty-filter fallback).
+- Refresh the landscape and portrait workspace screenshots in [README.md](README.md) to reflect the current `Auto (GPU)` UI.
+
 ## 0.29.0 — 2026-12-16
 
 - Add the **Realtime 4K GPU Preview Engine** for Ubuntu Linux (`Gtk.GLArea` + OpenGL 3.3 / ES 3.0 via `libepoxy`):

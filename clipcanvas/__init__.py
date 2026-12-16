@@ -1,3 +1,3 @@
-"""ClipCanvas: a small, local video creator for Ubuntu."""
+"""ClipCanvas: a small, local video editor for Linux."""
 
-__version__ = "0.29.0"
+__version__ = "0.29.1"

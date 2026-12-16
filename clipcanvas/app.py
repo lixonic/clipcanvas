@@ -1060,11 +1060,11 @@ class ClipCanvasWindow(Gtk.Window):
             self.workspace_items[mode] = item
             group = item
         menu.append(Gtk.SeparatorMenuItem())
-        self.auto_proxy_item = Gtk.CheckMenuItem(label='Auto-optimize 4K & 60 fps media')
+        self.auto_proxy_item = Gtk.CheckMenuItem(label='Auto-optimize 4K & 60 fps media (CPU fallback)')
         self.auto_proxy_item.set_active(self._auto_proxy)
         self.auto_proxy_item.connect('toggled', self.toggle_auto_proxy)
         menu.append(self.auto_proxy_item)
-        self.manage_proxy_cache_item = Gtk.MenuItem(label='Manage proxy cache…')
+        self.manage_proxy_cache_item = Gtk.MenuItem(label='Manage preview cache…')
         self.manage_proxy_cache_item.connect('activate', lambda _: self.manage_proxy_cache())
         menu.append(self.manage_proxy_cache_item)
         menu.show_all();project_menu=Gtk.MenuButton();project_menu.set_image(ui_theme.icon('open-menu-symbolic'))
@@ -1252,10 +1252,10 @@ class ClipCanvasWindow(Gtk.Window):
             self.view_controls.pack_start(control,False,False,0)
         self.canvas_toolbar.pack_end(self.view_controls,False,False,0)
         self.preview_quality=Gtk.ComboBoxText()
-        for edge,title in [('auto','Auto (Smart proxy)'),('0','Full resolution'),('1280','HD preview'),('640','Fast preview')]:
+        for edge,title in [('auto','Auto (GPU)'),('0','Full resolution'),('1280','HD preview'),('640','Fast preview')]:
             self.preview_quality.append(edge,title)
         self.preview_quality.set_active_id(self._initial_preview_quality)
-        self.preview_quality.set_tooltip_text('Auto plays standard clips at full resolution and automatically uses fast editing proxies for 4K or high-fps footage once ready. Full uses original footage at the project canvas. HD (1280) and Fast (640) prepare smaller cached videos in the background. Audio and final export always use originals.')
+        self.preview_quality.set_tooltip_text('Auto plays original files directly on the GPU in realtime without proxies (automatically falling back to CPU preview for specialty filters). Full uses original footage at the project canvas. HD (1280) and Fast (640) lower preview resolution for slower systems. Audio and final export always use originals.')
         self.preview_quality.connect('changed',self.preview_quality_changed)
         self.canvas_toolbar.pack_end(self.preview_quality,False,False,0)
         self.canvas.add_events(Gdk.EventMask.BUTTON_PRESS_MASK|Gdk.EventMask.BUTTON_RELEASE_MASK|Gdk.EventMask.POINTER_MOTION_MASK)
@@ -1566,16 +1566,16 @@ class ClipCanvasWindow(Gtk.Window):
         self.proxy_manager.set_enabled(enabled)
         self.schedule_proxies()
         self.set_status(
-            'Auto-optimize enabled: 4K and 60 fps clips build fast editing proxies automatically.'
-            if enabled else 'Auto-optimize disabled: Auto preview uses original files.'
+            'CPU fallback auto-optimize enabled for non-GPU playback.'
+            if enabled else 'CPU fallback auto-optimize disabled: fallback preview uses original files.'
         )
 
     def manage_proxy_cache(self):
         stats=preview_cache.cache_stats()
-        dialog=Gtk.Dialog(title='Manage proxy cache',transient_for=self,modal=True)
+        dialog=Gtk.Dialog(title='Manage preview cache',transient_for=self,modal=True)
         dialog.add_buttons('Close',Gtk.ResponseType.CLOSE)
         content=dialog.get_content_area();content.set_border_width(20);content.set_spacing(10)
-        content.pack_start(label('Disposable editing proxies','section'),False,False,0)
+        content.pack_start(label('Disposable CPU-fallback proxy cache','section'),False,False,0)
         summary=label('','muted');summary.set_line_wrap(True);summary.set_max_width_chars(56)
         def refresh_summary():
             st=preview_cache.cache_stats()
@@ -1584,10 +1584,10 @@ class ClipCanvasWindow(Gtk.Window):
                 f"Stored: {self._format_bytes(st['bytes'])} across {st['files']} file(s){extra}\n"
                 f"Budget: up to {self._format_bytes(st['max_bytes'])} / {st['max_files']} files\n"
                 f"Location: {st['directory']}\n\n"
-                "Proxies speed up 4K and 60 fps editing. Your original clips, project files, audio, and final exports never depend on this cache."
+                "Realtime GPU playback reads originals directly without proxies. This cache is only used for CPU fallback playback; your originals, projects, audio, and exports never depend on it."
             )
         refresh_summary();content.pack_start(summary,False,False,0)
-        clear_btn=button('Clear proxy cache',lambda:(self.clear_proxy_cache(),refresh_summary()))
+        clear_btn=button('Clear cache',lambda:(self.clear_proxy_cache(),refresh_summary()))
         content.pack_start(clear_btn,False,False,4)
         dialog.show_all();dialog.run();dialog.destroy()
 

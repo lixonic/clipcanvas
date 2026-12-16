@@ -8,18 +8,18 @@ ClipCanvas has the editing tools you need — color grading, transitions, multi-
 
 Because it's open source, you can clone the repository and add, remove, or modify any feature to fit your workflow.
 
-![ClipCanvas landscape workspace on a 1920×1080 project, with transitions, fades, an audio lane, and a highlighted caption](docs/images/workspace-landscape-0.28.0.png)
+![ClipCanvas landscape workspace on a 1920×1080 project, with Auto (GPU) preview, transitions, fades, an audio lane, and a highlighted caption](docs/images/workspace-landscape-0.29.1.png)
 
 ## Installation
 
 ### Ubuntu, Debian, Linux Mint & Pop!_OS (`.deb`)
 
-1. Download [`clipcanvas_0.29.0_all.deb`](installers/ubuntu/clipcanvas_0.29.0_all.deb) ([SHA-256 checksum](installers/ubuntu/SHA256SUMS.txt)) — on GitHub, click **Download raw file**.
+1. Download [`clipcanvas_0.29.1_all.deb`](installers/ubuntu/clipcanvas_0.29.1_all.deb) ([SHA-256 checksum](installers/ubuntu/SHA256SUMS.txt)) — on GitHub, click **Download raw file**.
    *(Recent CI builds are also available under [GitHub Actions artifacts](https://github.com/lixonic/clipcanvas/actions) for 14 days.)*
 2. Double-click the `.deb` file in your software installer, or run:
 
    ```sh
-   sudo apt install ./clipcanvas_0.29.0_all.deb
+   sudo apt install ./clipcanvas_0.29.1_all.deb
    ```
 
 3. Launch **ClipCanvas** from your applications menu (or run `clipcanvas`).
@@ -36,7 +36,7 @@ ClipCanvas uses standard cross-distro Linux libraries (Python 3.10+, GTK 3, PyGO
 
 New and reopened `9:16` projects automatically switch to the full-height Portrait workspace:
 
-![ClipCanvas portrait workspace on a 1080×1920 reel, with the media library, a spoken-word caption, and the timeline](docs/images/workspace-portrait-0.28.0.png)
+![ClipCanvas portrait workspace on a 1080×1920 reel, with Auto (GPU) preview, the media library, a spoken-word caption, and the timeline](docs/images/workspace-portrait-0.29.1.png)
 
 ---
 

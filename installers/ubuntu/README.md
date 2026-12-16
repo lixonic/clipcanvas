@@ -1,14 +1,15 @@
-# Ubuntu installers
+# Ubuntu / Debian installers
 
-`clipcanvas_0.29.0_all.deb` is the current native Ubuntu 24.04 release. It adds the
-OpenGL Realtime 4K GPU Preview Engine (`Gtk.GLArea` + `libepoxy`, no proxies or
-buffering stalls), a background memory-mapped scrub cache, overlay video audio &
-color grading, and drops Windows packaging/CI in favor of native Ubuntu Linux.
+`clipcanvas_0.29.1_all.deb` is the current native Linux (`.deb`) release. It updates
+the preview mode selector to **Auto (GPU)** to match the OpenGL Realtime 4K GPU
+Preview Engine (`Gtk.GLArea` + `libepoxy`, no proxies or buffering stalls), includes
+the background memory-mapped scrub cache, and supports overlay video audio & color
+grading.
 
 Download the `.deb` and `SHA256SUMS.txt`; on GitHub choose **Download raw file**.
 
 ```sh
-sudo apt install ./clipcanvas_0.29.0_all.deb
+sudo apt install ./clipcanvas_0.29.1_all.deb
 ```
 
 Save and reopen an already-running ClipCanvas session after upgrading. Installation
