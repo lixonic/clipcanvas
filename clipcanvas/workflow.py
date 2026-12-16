@@ -66,7 +66,9 @@ def with_volume(project, selection, volume):
     model._number(volume, 'Selection volume', 0, 2)
     candidate = copy.deepcopy(project)
     for group, _, item in selected_items(candidate, selection):
-        if group in ('clips', 'audio') and not model.is_still(item):
+        if group == 'layers' and item.get('kind') == 'video':
+            item['volume'] = volume
+        elif group in ('clips', 'audio') and not model.is_still(item):
             item['volume'] = volume
     model.validate_project(candidate, check_files=False)
     return candidate
@@ -90,7 +92,7 @@ def with_color_grade(project, selection, grade, saturation):
     model._number(saturation, 'Selection saturation', 0, 2)
     candidate = copy.deepcopy(project)
     for group, _, item in selected_items(candidate, selection):
-        if group == 'clips':
+        if group == 'clips' or (group == 'layers' and item.get('kind') == 'video'):
             item.update(color_grade=copy.deepcopy(grade), saturation=saturation)
     model.validate_project(candidate, check_files=False)
     return candidate

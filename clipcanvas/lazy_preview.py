@@ -535,8 +535,11 @@ def _build_audio_window_graph(project, rows, merged_tracks, total, s0, s1, scrat
         filters.append(f"anullsrc=r={RATE}:cl=stereo,atrim=duration={engine._fmt(mix_span)},asetpts=N/SR/TB[mainaudio]")
         mix_labels.append('mainaudio')
 
-    # 2. Independent audio lanes intersecting [mix_t0, t1).
-    for offset, track in enumerate(merged_tracks):
+    # 2. Independent audio lanes and overlay-video soundtracks intersecting [mix_t0, t1).
+    soundtrack = list(merged_tracks)
+    if not project.get('_original_speech_only'):
+        soundtrack.extend(engine._overlay_audio_tracks(project))
+    for offset, track in enumerate(soundtrack):
         t_start = float(track.get('start', 0.0))
         length = model.clip_duration(track)
         if t_start >= t1 - 1e-9 or t_start + length <= mix_t0 + 1e-9:

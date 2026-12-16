@@ -214,6 +214,49 @@ class VisualRenderTests(unittest.TestCase):
         self.assertEqual(existing.read_bytes(), b'keep this')
         self.assertEqual(p['clips'][0]['volume'], 0)
 
+    def test_overlay_sound_is_independent_of_muted_clips_and_can_be_graded(self):
+        loud = self.root/'loud-overlay.mp4'
+        subprocess.run([self.ffmpeg, '-v', 'error', '-y', '-filter_threads', '1',
+                        '-f', 'lavfi', '-i', 'color=c=red:s=160x90:r=30:d=1',
+                        '-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=48000:duration=1',
+                        '-c:v', 'libx264', '-preset', 'ultrafast', '-threads', '1',
+                        '-c:a', 'aac', '-shortest', str(loud)], env=self.env, check=True)
+        p = self.project()
+        p['clips'][0]['volume'] = 0
+        speech = self.root/'speech-plain.wav'
+        engine.render_audio(p, speech, source='video')
+        layer = model.new_visual(loud, kind='video', start=0, end=1)
+        layer.update(width=.6, height=.6, fit='fill')
+        p['layers'] = [layer]
+        # Original-video speech stays the main clip. Overlay audio is only in the mix.
+        speech_with = self.root/'speech-overlay.wav'
+        engine.render_audio(p, speech_with, source='video')
+        self.assertEqual(speech.read_bytes(), speech_with.read_bytes())
+        mixed = self.root/'overlay-heard.wav'
+        engine.render_audio(p, mixed, source='mix')
+        import array
+        def peak(path):
+            with wave.open(str(path)) as handle:
+                samples = array.array('h')
+                samples.frombytes(handle.readframes(handle.getnframes()))
+            return max(abs(sample) for sample in samples)
+        self.assertGreater(peak(mixed), 1000)
+        p['layers'][0]['volume'] = 0
+        muted = self.root/'overlay-muted.wav'
+        engine.render_audio(p, muted, source='mix')
+        self.assertLess(peak(muted), 40)
+        p['layers'][0]['volume'] = 1
+        p['layers'][0]['saturation'] = 0
+        frame = engine.preview_frame(p, .3)
+        colored = self.pixel(frame['pixels'], frame['width'], frame['width']//2, frame['height']//2)
+        self.assertLess(abs(int(colored[0])-int(colored[1])), 30)
+        self.assertLess(abs(int(colored[1])-int(colored[2])), 30)
+        p['layers'][0]['saturation'] = 1
+        original = engine.preview_frame(p, .3)
+        red = self.pixel(original['pixels'], original['width'], original['width']//2, original['height']//2)
+        self.assertGreater(red[0], 180)
+        self.assertLess(red[1], 80)
+
 
 if __name__ == '__main__':
     unittest.main()

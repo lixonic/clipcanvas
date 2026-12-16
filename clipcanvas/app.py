@@ -538,19 +538,23 @@ class Timeline(Gtk.DrawingArea):
             elif group=='layers':
                 for index in range(len(items)):
                     ly,lh=positions[('layers',index)]
-                    if intersects(12,ly+9,82,20):draw_text(cr,f'LAYER {index+1}',12,ly+22,colors['muted'],10,True)
+                    row_name='OVERLAY' if items[index].get('kind')=='video' else f'LAYER {index+1}'
+                    if intersects(12,ly+9,82,20):draw_text(cr,row_name,12,ly+22,colors['muted'],10,True)
             if layer_dragging and self.drag.get('kind')==group:
                 for index,item in enumerate(items):
                     if self.drag['index']==index:item=self.dragged_layer(item)
                     y,h=positions[(group,index if group=='layers' else None)];x=100+item['start']*self.scale;w=max(12,(item['end']-item['start'])*self.scale)
                     self.hit.append((group,index,x,y,w,h))
                     if not intersects(x,y,w,h):continue
-                    cr.save();rounded(cr,x,y,w,h,6);cr.clip();rgb(cr,'#267aab' if group=='layers' else '#33864b');cr.paint()
-                    title=item.get('text') or Path(item.get('path','')).name
-                    draw_text(cr,title.replace('\n',' '),x+7,y+22,'#ffffff',11);cr.restore()
-                    if self.owner.is_selected(group,index):
-                        rounded(cr,x,y,w,h,6);rgb(cr,colors['accent']);cr.set_line_width(3);cr.stroke()
-                        for edge in (x+3,x+w-5):rgb(cr,'#ffffff');cr.rectangle(edge,y+8,2,18);cr.fill()
+                    if group=='layers' and item.get('kind')=='video':
+                        self.paint_overlay(cr,item,x,y,w,h,self.owner.is_selected(group,index))
+                    else:
+                        cr.save();rounded(cr,x,y,w,h,6);cr.clip();rgb(cr,'#267aab' if group=='layers' else '#33864b');cr.paint()
+                        title=item.get('text') or Path(item.get('path','')).name
+                        draw_text(cr,title.replace('\n',' '),x+7,y+22,'#ffffff',11);cr.restore()
+                        if self.owner.is_selected(group,index):
+                            rounded(cr,x,y,w,h,6);rgb(cr,colors['accent']);cr.set_line_width(3);cr.stroke()
+                            for edge in (x+3,x+w-5):rgb(cr,'#ffffff');cr.rectangle(edge,y+8,2,18);cr.fill()
             else:
                 raw,starts,max_ends=cached['group_indices'][group]
                 if moving or audio_moving or layer_dragging or fade_dragging:
@@ -559,12 +563,15 @@ class Timeline(Gtk.DrawingArea):
                     x,index,y,w,h,_=raw[idx]
                     if not intersects(x,y,w,h):continue
                     item=items[index]
-                    cr.save();rounded(cr,x,y,w,h,6);cr.clip();rgb(cr,'#267aab' if group=='layers' else '#33864b');cr.paint()
-                    title=item.get('text') or Path(item.get('path','')).name
-                    draw_text(cr,title.replace('\n',' '),x+7,y+22,'#ffffff',11);cr.restore()
-                    if self.owner.is_selected(group,index):
-                        rounded(cr,x,y,w,h,6);rgb(cr,colors['accent']);cr.set_line_width(3);cr.stroke()
-                        for edge in (x+3,x+w-5):rgb(cr,'#ffffff');cr.rectangle(edge,y+8,2,18);cr.fill()
+                    if group=='layers' and item.get('kind')=='video':
+                        self.paint_overlay(cr,item,x,y,w,h,self.owner.is_selected(group,index))
+                    else:
+                        cr.save();rounded(cr,x,y,w,h,6);cr.clip();rgb(cr,'#267aab' if group=='layers' else '#33864b');cr.paint()
+                        title=item.get('text') or Path(item.get('path','')).name
+                        draw_text(cr,title.replace('\n',' '),x+7,y+22,'#ffffff',11);cr.restore()
+                        if self.owner.is_selected(group,index):
+                            rounded(cr,x,y,w,h,6);rgb(cr,colors['accent']);cr.set_line_width(3);cr.stroke()
+                            for edge in (x+3,x+w-5):rgb(cr,'#ffffff');cr.rectangle(edge,y+8,2,18);cr.fill()
 
         # Paint joins after every thumbnail so their hit targets remain visible
         # even when transition overlaps make the clip rectangles overlap.
@@ -687,6 +694,32 @@ class Timeline(Gtk.DrawingArea):
         cr.restore();rounded(cr,x,y,width,height);rgb(cr,colors['accent'] if selected else '#ffffff');cr.set_line_width(3 if selected else 1);cr.stroke()
         if selected and width>=24:
             for edge in (x+3,x+width-5):rgb(cr,'#ffffff');cr.rectangle(edge,y+25,2,27);cr.fill()
+
+    def paint_overlay(self,cr,item,x,y,width,height,selected=False):
+        """Draw an overlay video with the same filmstrip as a timeline clip."""
+        colors=ui_theme.palette(self)
+        cr.save();rounded(cr,x,y,width,height);cr.clip()
+        pix=self.owner.thumbs.get(item.get('path'))
+        if pix:
+            if color_grading.active(item):
+                key=(pix,color_grading.signature(item))
+                if key not in self.saturation_thumbs:
+                    if len(self.saturation_thumbs)>=64:self.saturation_thumbs.pop(next(iter(self.saturation_thumbs)))
+                    self.saturation_thumbs[key]=visuals.graded_picture(pix,item)
+                pix=self.saturation_thumbs[key]
+            factor=height/pix.get_height();pw=pix.get_width()*factor
+            left,_,right,_=cr.clip_extents();stride=max(1,int(pw));base=int(x)
+            first=max(0,math.floor((left-base-pw)/stride)+1)
+            stop=min(int(x+width)+int(pw)+1,math.ceil(right)+1)
+            for tx in range(base+first*stride,stop,stride):
+                cr.save();cr.translate(tx,y);cr.scale(factor,factor);Gdk.cairo_set_source_pixbuf(cr,pix,0,0);cr.paint();cr.restore()
+        else:rgb(cr,'#267aab');cr.paint()
+        rgb(cr,'#21172c',.70);cr.rectangle(x,y+height-27,width,27);cr.fill()
+        title=('MUTE · ' if item.get('volume',1)==0 else '')+('COLOR · ' if color_grading.active(item) else '')+('FX · ' if audio_effects.active(item) else '')+Path(item.get('path','')).name
+        draw_text(cr,title,x+8,y+height-9,'#ffffff',11,True)
+        cr.restore();rounded(cr,x,y,width,height);rgb(cr,colors['accent'] if selected else '#ffffff');cr.set_line_width(3 if selected else 1);cr.stroke()
+        if selected and width>=24:
+            for edge in (x+3,x+width-5):rgb(cr,'#ffffff');cr.rectangle(edge,y+height/2-13,2,27);cr.fill()
 
     def reorder_target(self,x):
         d=self.drag
@@ -2146,8 +2179,11 @@ class ClipCanvasWindow(Gtk.Window):
         return workflow.selected_items(self.project,selection)
 
     def selected_sound_items(self):
-        return [(kind,index,item) for kind,index,item in self.selection_items()
-                if kind in ('clips','audio') and not model.is_still(item)]
+        result=[]
+        for kind,index,item in self.selection_items():
+            if kind in ('clips','audio') and not model.is_still(item):result.append((kind,index,item))
+            elif kind=='layers' and item.get('kind')=='video':result.append((kind,index,item))
+        return result
 
     def selected_picture_items(self):
         return [(kind,index,item) for kind,index,item in self.selection_items() if kind=='clips']
@@ -2518,7 +2554,15 @@ class ClipCanvasWindow(Gtk.Window):
             action(picture,f'Restore selected clips’ color ({picture_count})' if picture_count>1 else 'Restore original color',lambda:self.apply_selected_saturation(1),any(item.get('saturation',1)!=1 for _,_,item in picture_items))
 
         if kind in ('layers','captions'):
+            if kind=='layers' and self.selected_item().get('kind')=='video':
+                picture=group('Picture')
+                action(picture,'Color grading…',self.edit_color_grading)
             audio=group('Audio')
+            if kind=='layers' and self.selected_item().get('kind')=='video':
+                action(audio,'Volume and fades…',lambda:self.open_properties('Audio'))
+                action(audio,'Voice effects…',self.edit_voice_effects)
+                action(audio,'Unmute' if self.selected_item().get('volume',1)==0 else 'Mute',self.toggle_mute)
+                audio.append(Gtk.SeparatorMenuItem())
             action(audio,'Layer sound…' if kind=='layers' else 'Caption sound…',lambda:self.open_properties('Sound'))
         elif kind in ('clips','audio') and not still:
             audio=group('Audio')
@@ -2626,23 +2670,28 @@ class ClipCanvasWindow(Gtk.Window):
 
     def edit_color_grading(self):
         item=self.selected_item()
-        if self.busy or not item or self.selected[0]!='clips':return
+        kind=self.selected[0] if self.selected else None
+        overlay=kind=='layers' and item and item.get('kind')=='video'
+        if self.busy or not item or (kind!='clips' and not overlay):return
         index=self.selected[1];at=self.playhead
-        items=self.selected_picture_items()
-        selection={(kind,clip['id']) for kind,_,clip in items}
+        if overlay:
+            items=[('layers',index,item)];selection={('layers',item['id'])}
+        else:
+            items=self.selected_picture_items()
+            selection={(group,clip['id']) for group,_,clip in items}
         self.properties_popover.popdown();self.cancel_scrub();self.canvas.pause();self.update_play_button(False)
-        dialog=ColorGradingDialog(self,self.project,index,at,len(items),selection)
+        dialog=ColorGradingDialog(self,self.project,index,at,len(items),selection,'layers' if overlay else 'clips')
         try:
             if dialog.run()!=Gtk.ResponseType.OK:return
             grade,saturation=dialog.read()
-            if not dialog.apply_selection.get_active():selection={('clips',item['id'])}
+            if not dialog.apply_selection.get_active():selection={(kind,item['id'])}
             # Opening and applying untouched controls must not create an undo step.
             if all(color_grading.settings(clip)==grade and clip.get('saturation',1)==saturation
                    for kind,_,clip in workflow.selected_items(self.project,selection)):return
             candidate=workflow.with_color_grade(self.project,selection,grade,saturation)
         finally:dialog.destroy()
         self.checkpoint();self.project=candidate;self.changed();self.seek(at)
-        self.set_status(f'Color grade applied to {len(selection)} clip(s). Undo restores their previous settings.')
+        self.set_status(f'Color grade applied to {len(selection)} item(s). Undo restores their previous settings.')
 
     def remove_watermarks(self):
         from . import watermark
@@ -3326,7 +3375,9 @@ class ClipCanvasWindow(Gtk.Window):
             for item in project[kind]:self.load_asset(item,kind)
         for asset in project.get('assets',[]):
             self.load_asset({**asset,'in':0},'audio' if asset['kind']=='audio' else 'clips')
-        for item in project.get('layers',[]):self.layer_tools.load_asset(item)
+        for item in project.get('layers',[]):
+            self.layer_tools.load_asset(item)
+            if item.get('kind')=='video':self.load_asset(item,'clips')
         self.show_selected_still()
         self.adapt_frame_rate();self.schedule_proxies();self.set_status('Project opened. Press play to preview.')
 
@@ -3371,7 +3422,9 @@ class ClipCanvasWindow(Gtk.Window):
         # Preserve the previous snapshot until a new one has been saved successfully.
         for asset in project.get('assets',[]):
             self.load_asset({**asset,'in':0},'audio' if asset['kind']=='audio' else 'clips')
-        for item in project.get('layers',[]):self.layer_tools.load_asset(item)
+        for item in project.get('layers',[]):
+            self.layer_tools.load_asset(item)
+            if item.get('kind')=='video':self.load_asset(item,'clips')
         self.schedule_proxies()
         try:self.recovery.write(project,original);old.unlink()
         except OSError as e:self.set_status(f'Recovered; save your project now: {e}');return

@@ -91,6 +91,9 @@ def new_visual(path, kind="image", start=0.0, end=3.0, metadata=None):
         if not metadata.get("has_video", True):
             raise ValueError("This file has no video to use as a visual layer.")
         result["duration"] = float(metadata["duration"])
+        # The overlay keeps its own soundtrack. Muting a clip on the video
+        # row does not mute this layer.
+        result.update(volume=1.0, fade_in=0.0, fade_out=0.0, saturation=1.0)
     return result
 
 
@@ -451,6 +454,18 @@ def validate_project(project, check_files=True, require_clips=False):
                 begin = _number(item.get("in", 0), f"{label} source start", 0, duration)
                 if begin >= duration:
                     raise ValueError(f"{label} source start must be before the video end.")
+                speed = _number(item.get("speed", 1), f"{label} playback speed", 0.25, 4)
+                _number(item.get("volume", 1), f"{label} volume", 0, 2)
+                _number(item.get("saturation", 1), f"{label} saturation", 0, 2)
+                span = float(item["end"]) - float(item["start"])
+                for key in ("fade_in", "fade_out"):
+                    _number(item.get(key, 0), f"{label} fade", 0, max(span, span / speed))
+                if not isinstance(item.get("remove_noise", False), bool):
+                    raise ValueError("Remove noise must be on or off.")
+                if "audio_effects" in item:
+                    audio_effects.validate(item["audio_effects"])
+                if "color_grade" in item:
+                    color_grading.validate(item["color_grade"])
             else:
                 _number(item.get("in", 0), f"{label} source start", 0, MAX_TIMELINE_SECONDS)
         else:

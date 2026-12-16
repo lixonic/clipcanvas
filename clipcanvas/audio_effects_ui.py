@@ -159,7 +159,10 @@ class VoiceEffectsDialog(Gtk.Dialog):
 
 def edit_voice_effects(owner,page='Echo'):
     item=owner.selected_item()
-    if owner.busy or not item or owner.selected[0] not in ('clips','audio'):return
+    kind=owner.selected[0] if owner.selected else None
+    overlay=kind=='layers' and bool(item) and item.get('kind')=='video'
+    if owner.busy or not item or (kind not in ('clips','audio') and not overlay):return
+    if kind in ('clips','audio') and model.is_still(item):return
     targets=[]
     for kind,index,selected in owner.selected_sound_items():
         metadata=owner.media_metadata.get(selected['path'])
@@ -173,8 +176,11 @@ def edit_voice_effects(owner,page='Echo'):
     kind,index,item=next((entry for entry in targets if entry[:2]==owner.selected),targets[0])
     selection={(group,selected['id']) for group,_,selected in targets}
     at=owner.playhead
-    length=model.clip_duration(item)
-    if kind=='audio':length=max(0,min(length,model.project_duration(owner.project)-item.get('start',0)))
+    if overlay:
+        length=max(0.04, float(item['end'])-float(item['start']))
+    else:
+        length=model.clip_duration(item)
+        if kind=='audio':length=max(0,min(length,model.project_duration(owner.project)-item.get('start',0)))
     owner.canvas.pause();owner.update_play_button(False)
     dialog=VoiceEffectsDialog(owner,item,length,len(selection));owner.voice_dialog=dialog
     dialog.pages.set_current_page(('Amplify','Tone','Echo','Compressor').index(page))

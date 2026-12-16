@@ -281,6 +281,7 @@ class LayerTools:
             asset=model.new_asset(item,item['kind'])
             if item['kind']=='video':asset['source_fps']=engine.probe(item['path'])['fps']
             w.project['assets'].append(asset)
+        if kind=='layers' and item.get('kind')=='video':w.load_asset(item,'clips')
         w.changed();w.seek(item['start']);w.media_stack.set_visible_child_name('Layers' if kind=='layers' else 'Captions')
         w.reveal_timeline_selection()
         w.open_properties('Text' if kind=='captions' or item.get('kind')=='text' else 'Picture')
@@ -342,6 +343,7 @@ class LayerTools:
         w.context_title.set_text(item.get('text','').replace('\n',' ')[:45] or Path(item.get('path','')).name)
         for button in (w.edit_button,w.apply_button,w.duplicate_button,w.remove_button):button.set_sensitive(True)
         w.picture_button.set_sensitive(kind=='layers');w.sound_button.set_sensitive(True);w.split_button.set_sensitive(kind=='layers')
+        w.color_button.set_sensitive(kind=='layers' and item.get('kind')=='video')
         title=Gtk.Label(label='Caption' if kind=='captions' else 'Text' if item['kind']=='text' else 'Visual layer',xalign=0)
         title.get_style_context().add_class('section');w.inspector.pack_start(title,False,False,0)
         stack=Gtk.Stack();stack.set_hhomogeneous(False);stack.set_vhomogeneous(False);w.properties_stack=stack
@@ -356,7 +358,7 @@ class LayerTools:
         if kind=='layers' and item['kind']=='video':
             self.spin(timing,'in','Source start (s)',item.get('in',0),0,max(0,item['duration']-.001),.05)
             self.spin(timing,'speed','Playback speed (×)',item.get('speed',1),.25,4,.05)
-            timing.pack_start(caption('Overlay videos are silent. Their last frame holds if the layer lasts longer than the source.'),False,False,0)
+            timing.pack_start(caption('The last frame holds if the layer lasts longer than the source. Its sound is separate from the clips above it.'),False,False,0)
         if kind=='captions' or item['kind']=='text':
             text_page=page('Text');self.text=Gtk.TextView();self.text.set_wrap_mode(Gtk.WrapMode.WORD_CHAR);self.text.get_buffer().set_text(item['text'])
             scroll=Gtk.ScrolledWindow();scroll.set_size_request(320,110);scroll.add(self.text);text_page.pack_start(scroll,False,False,0)
@@ -370,7 +372,19 @@ class LayerTools:
                 self.fit=Gtk.ComboBoxText();self.fit.append('fit','Fit inside the layer');self.fit.append('fill','Fill and crop to the layer');self.fit.set_active_id(item.get('fit','fit'));picture.pack_start(self.fit,False,False,0)
             for key,title,value,low,high,step,mult in [('x','Horizontal (%)',item['x'],0,100,1,100),('y','Vertical (%)',item['y'],0,100,1,100),('width','Width (%)',item['width'],.1,200,1,100),('height','Height (%)',item['height'],.1,200,1,100),('rotation','Rotation (°)',item.get('rotation',0),-360,360,1,1),('opacity','Opacity (%)',item.get('opacity',1),0,100,1,100)]:
                 self.spin(picture,key,title,value*mult,low,high,step,mult)
+            if item['kind']=='video':
+                self.spin(picture,'saturation','Saturation (%)',item.get('saturation',1)*100,0,200,1,100)
+                picture.pack_start(action('Color grading…',w.edit_color_grading),False,False,0)
+                picture.pack_start(caption('Color and saturation change this overlay the same way they change a timeline clip.'),False,False,0)
             ordering=row_box(False);ordering.pack_start(action('Send backward',lambda:self.reorder(-1)),True,True,0);ordering.pack_start(action('Bring forward',lambda:self.reorder(1)),True,True,0);picture.pack_start(ordering,False,False,0)
+        if kind=='layers' and item['kind']=='video':
+            soundtrack=page('Audio')
+            self.spin(soundtrack,'volume','Volume (%)',item.get('volume',1)*100,0,200,1,100)
+            span=max(.04,item['end']-item['start'])
+            self.spin(soundtrack,'fade_in','Fade audio in (s)',item.get('fade_in',0),0,span,.05)
+            self.spin(soundtrack,'fade_out','Fade audio out (s)',item.get('fade_out',0),0,span,.05)
+            soundtrack.pack_start(action('Voice effects…',w.edit_voice_effects),False,False,0)
+            soundtrack.pack_start(caption('This is the overlay’s own soundtrack. Muting the video row above does not mute it. Voice effects match a timeline clip: Amplify, Tone, Echo and Compressor.'),False,False,0)
         animate=page('Animate')
         self.animation_editor=AnimationEditor(item.get('animation'),text=kind=='captions' or item.get('kind')=='text',
                                              match_id=item.get('match_id','') if kind=='layers' and item.get('kind') in ('text','image') else None)

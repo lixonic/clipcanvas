@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.28.1 — 2026-12-16
+
+- Overlay video now plays its own soundtrack in preview and export. Muting the clips on the video row does not mute the overlay. The layer can be muted, faded, and given the same voice effects as a timeline clip.
+- Overlay video is drawn as a filmstrip on its own timeline row and accepts the same color grading and saturation controls as a timeline clip.
+
 ## 0.28.0 — 2026-11-30
 
 - Add **Audio → Remove noise** for selected timeline clips and soundtracks. Preview and export apply local speech denoising and loudness adjustment. Projects save the reversible setting and extracted audio inherits it.

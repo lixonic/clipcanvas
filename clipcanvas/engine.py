@@ -376,6 +376,51 @@ def _continuous_audio(tracks):
     return result
 
 
+def _overlay_audio_tracks(project):
+    """Soundtrack copies of overlay videos, shaped like independent audio clips.
+
+    Each overlay has its own volume. A muted clip on the video row does not
+    silence the picture sitting on top of it. Layers without an audio stream,
+    or with the volume at zero, contribute nothing.
+    """
+    tracks = []
+    for item in project.get('layers', []):
+        if item.get('kind') != 'video' or float(item.get('volume', 1)) <= 0:
+            continue
+        metadata = probe(item['path'])
+        if not metadata.get('has_audio'):
+            continue
+        speed = float(item.get('speed', 1) or 1)
+        span = max(0.0, float(item['end']) - float(item['start']))
+        source_in = float(item.get('in', 0))
+        source_out = min(float(metadata['duration']), source_in + span * speed)
+        if source_out - source_in < 0.04:
+            continue
+        identity = item.get('id') or f'overlay-{len(tracks)}'
+        track = {
+            'id': identity, 'lane_id': 'overlay:' + identity, 'path': item['path'],
+            'duration': float(metadata['duration']), 'in': source_in, 'out': source_out,
+            'start': float(item['start']), 'volume': float(item.get('volume', 1)),
+            'speed': speed, 'fade_in': float(item.get('fade_in', 0)),
+            'fade_out': float(item.get('fade_out', 0)),
+            'transition_fade_in': 0.0, 'transition_fade_out': 0.0,
+        }
+        if item.get('audio_effects'):
+            track['audio_effects'] = copy.deepcopy(item['audio_effects'])
+        if item.get('remove_noise'):
+            track['remove_noise'] = True
+        tracks.append(track)
+    return tracks
+
+
+def _overlay_grade(item, scratch, number):
+    """Comma-prefix of color filters, inserted while the overlay is still YUV."""
+    if not color_grading.active(item):
+        return ''
+    grade = color_grading.filters(item, scratch, prefix=f'ov{number}_')
+    return (',' + ','.join(grade)) if grade else ''
+
+
 def _stop(process, *, immediate=False):
     if process.poll() is not None:
         return
@@ -710,7 +755,8 @@ def _animated_visual(project, item, number, args, filters, width, height, fps, l
         args += ['-threads', '1', '-ss', _fmt(source_in), '-t', _fmt(available), '-i', item['path']]
         bw, bh = max(1, round(width*item['width'])), max(1, round(height*item['height']))
         fit = 'decrease' if item.get('fit', 'fit') == 'fit' else 'increase'
-        framing = f'scale=trunc(iw*sar/2)*2:ih,setsar=1,format=rgba,scale={bw}:{bh}:force_original_aspect_ratio={fit}'
+        grade = _overlay_grade(item, scratch, number)
+        framing = f'scale=trunc(iw*sar/2)*2:ih,setsar=1{grade},format=rgba,scale={bw}:{bh}:force_original_aspect_ratio={fit}'
         framing += (f',pad={bw}:{bh}:(ow-iw)/2:(oh-ih)/2:color=0x00000000' if fit == 'decrease' else f',crop={bw}:{bh}:(iw-ow)/2:(ih-oh)/2')
         filters.append(f'[{index}:{metadata["video_index"]}]{framing},setpts=(PTS-STARTPTS)/{_fmt(speed)},fps={_fmt(fps)},tpad=stop_mode=clone:stop_duration={_fmt(eff_length)},trim=duration={_fmt(eff_length)},settb=AVTB,setpts=PTS-STARTPTS+{_fmt(eff_start)}/TB[{source}]')
         if blur:
@@ -888,7 +934,8 @@ def _visual_graph(project, args, filters, video, width, height, fps, total, scra
             args += ['-threads', '1', '-ss', _fmt(source_in), '-t', _fmt(available), '-i', item['path']]
             bw = max(1, round(width*item['width']));bh = max(1, round(height*item['height']))
             fit = 'decrease' if item.get('fit', 'fit') == 'fit' else 'increase'
-            framing = f'scale=trunc(iw*sar/2)*2:ih,setsar=1,format=rgba,scale={bw}:{bh}:force_original_aspect_ratio={fit}'
+            grade = _overlay_grade(item, scratch, number)
+            framing = f'scale=trunc(iw*sar/2)*2:ih,setsar=1{grade},format=rgba,scale={bw}:{bh}:force_original_aspect_ratio={fit}'
             if fit == 'decrease':
                 framing += f',pad={bw}:{bh}:(ow-iw)/2:(oh-ih)/2:color=0x00000000'
             else:
@@ -1333,7 +1380,10 @@ def _graph(project, preview=False, scratch=None, audio_only=False, cancel=None, 
             filters.append(f'[{audio}]adelay={round(origin*1000)}:all=1,asetpts=N/SR/TB[globalaudio]')
             audio = 'globalaudio'
     mix_labels = [audio]
-    for offset, track in enumerate([] if video_only else _continuous_audio(project.get("audio", []))):
+    soundtrack = [] if video_only else _continuous_audio(project.get("audio", []))
+    if not video_only and not project.get('_original_speech_only'):
+        soundtrack = list(soundtrack) + _overlay_audio_tracks(project)
+    for offset, track in enumerate(soundtrack):
         index = args.count('-i')
         length = clip_duration(track)
         start = float(track.get("start", 0))
@@ -1968,6 +2018,31 @@ def render_audio(project, output, source='mix', progress=None, cancel=None):
             pass
 
 
+def _audition_source(item):
+    """Turn an overlay video into the audio-item shape the audition renderer expects."""
+    if item.get('kind') != 'video' or 'out' in item:
+        return item
+    speed = float(item.get('speed', 1) or 1)
+    span = max(0.04, float(item['end']) - float(item['start']))
+    source_in = float(item.get('in', 0))
+    source_out = min(float(item['duration']), source_in + span * speed)
+    if source_out - source_in < 0.04:
+        source_out = min(float(item['duration']), source_in + 0.04)
+    identity = item.get('id') or 'overlay'
+    audio = {
+        'id': identity, 'lane_id': identity, 'path': item['path'],
+        'duration': float(item['duration']), 'in': source_in, 'out': source_out,
+        'start': 0.0, 'volume': float(item.get('volume', 1)), 'speed': speed,
+        'fade_in': float(item.get('fade_in', 0)), 'fade_out': float(item.get('fade_out', 0)),
+        'transition_fade_in': 0.0, 'transition_fade_out': 0.0,
+    }
+    if item.get('audio_effects'):
+        audio['audio_effects'] = copy.deepcopy(item['audio_effects'])
+    if item.get('remove_noise'):
+        audio['remove_noise'] = True
+    return audio
+
+
 def render_track_sample(item, output, with_effects=True, audible_length=None, seconds=12, cancel=None):
     """Audition the first seconds of one edited audio item without its mix.
 
@@ -1975,7 +2050,7 @@ def render_track_sample(item, output, with_effects=True, audible_length=None, se
     reproduced here for an isolated track; other tracks can affect it in a mix.
     """
     from . import model
-    item=copy.deepcopy(item)
+    item=_audition_source(copy.deepcopy(item))
     project=model.new_project();project['audio']=[item]
     validate_project(project,check_files=True)
     metadata=probe(item['path'])

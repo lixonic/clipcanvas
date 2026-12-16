@@ -10,11 +10,12 @@ from . import color_grading, engine, model
 
 
 class ColorGradingDialog(Gtk.Dialog):
-    def __init__(self, owner, project, index, at, selection_count=1, selection=None):
+    def __init__(self, owner, project, index, at, selection_count=1, selection=None, subject='clips'):
         super().__init__(title='Color grading', transient_for=owner, modal=True)
         self.owner = owner
         self.project = copy.deepcopy(project)
         self.index = index
+        self.subject = subject
         self.selection = selection or {('clips', project['clips'][index]['id'])}
         self.closed = False
         self.loading = False
@@ -24,9 +25,16 @@ class ColorGradingDialog(Gtk.Dialog):
         self.pending = None
         self.rendering = False
         self.controls = {}
-        row = model.timeline(project)[index]
-        end = row['start']+row['duration']
-        self.at = min(end-1/project['fps'], at if row['start'] <= at < end else row['start']+row['duration']/2)
+        if subject == 'layers':
+            graded = project['layers'][index]
+            start, end = float(graded['start']), float(graded['end'])
+            title_name = model.item_name(graded)
+        else:
+            graded = project['clips'][index]
+            row = model.timeline(project)[index]
+            start, end = row['start'], row['start']+row['duration']
+            title_name = model.item_name(graded)
+        self.at = min(end-1/project['fps'], at if start <= at < end else start+(end-start)/2)
         self.add_buttons('Cancel', Gtk.ResponseType.CANCEL, 'Apply grade', Gtk.ResponseType.OK)
         self.set_default_size(900, 590)
         body = self.get_content_area()
@@ -36,7 +44,7 @@ class ColorGradingDialog(Gtk.Dialog):
         body.pack_start(columns, True, True, 0)
         preview = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         columns.pack_start(preview, True, True, 0)
-        title = Gtk.Label(label=model.item_name(project['clips'][index]), xalign=0)
+        title = Gtk.Label(label=title_name, xalign=0)
         title.set_max_width_chars(44)
         title.set_ellipsize(3)
         preview.pack_start(title, False, False, 0)
@@ -99,7 +107,7 @@ class ColorGradingDialog(Gtk.Dialog):
         self.apply_selection.set_no_show_all(selection_count < 2)
         self.apply_selection.connect('toggled', lambda *_: self.schedule_preview())
         body.pack_start(self.apply_selection, False, False, 0)
-        self.load(color_grading.settings(project['clips'][index]), project['clips'][index].get('saturation', 1))
+        self.load(color_grading.settings(graded), graded.get('saturation', 1))
         self.presets.connect('changed', self.choose_preset)
         self.enabled.connect('toggled', self.changed)
         self.before.connect('toggled', lambda *_: self.schedule_preview())
@@ -168,9 +176,13 @@ class ColorGradingDialog(Gtk.Dialog):
         grade, saturation = self.read()
         if self.before.get_active():
             grade, saturation = color_grading.defaults(), 1
-        for index, clip in enumerate(snapshot['clips']):
-            if index == self.index or (self.apply_selection.get_active() and ('clips', clip['id']) in self.selection):
-                clip.update(color_grade=copy.deepcopy(grade), saturation=saturation)
+        if self.subject == 'layers':
+            layer = snapshot['layers'][self.index]
+            layer.update(color_grade=copy.deepcopy(grade), saturation=saturation)
+        else:
+            for index, clip in enumerate(snapshot['clips']):
+                if index == self.index or (self.apply_selection.get_active() and ('clips', clip['id']) in self.selection):
+                    clip.update(color_grade=copy.deepcopy(grade), saturation=saturation)
         self.pending = (self.serial, snapshot)
         self.start_preview()
         return False

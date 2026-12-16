@@ -15,7 +15,9 @@ def rows(project):
         seen=set()
         for i,item in enumerate(project.get(kind,[])):
             key=key_for(kind,item)
-            if key not in seen:available.append((key,kind,i,height));seen.add(key)
+            # Overlay video uses the same filmstrip height as a timeline clip.
+            row_height=79 if kind=='layers' and item.get('kind')=='video' else height
+            if key not in seen:available.append((key,kind,i,row_height));seen.add(key)
     if project.get('captions'):available.append(('captions','captions',None,34))
     by_key = {row[0]:row for row in available}
     order = [key for key in project.get('timeline_order',[]) if key in by_key]
