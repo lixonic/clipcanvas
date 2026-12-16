@@ -2,7 +2,7 @@
 
 # ClipCanvas
 
-Fast and powerful video editing for Ubuntu Linux. Free, open source, and always yours.
+Fast and powerful video editing for Linux. Free, open source, and always yours.
 
 ClipCanvas has the editing tools you need — color grading, transitions, multi-lane audio, speech noise removal, watermark Magic Fill, word-highlighted captions with Malayalam support, and exports in landscape, portrait, or square — in a lightweight ~5 MB native GTK app that plays 4K in realtime on the GPU, with no proxies, buffering, or watermarks.
 
@@ -12,19 +12,25 @@ Because it's open source, you can clone the repository and add, remove, or modif
 
 ## Installation
 
+### Ubuntu, Debian, Linux Mint & Pop!_OS (`.deb`)
+
 1. Download [`clipcanvas_0.29.0_all.deb`](installers/ubuntu/clipcanvas_0.29.0_all.deb) ([SHA-256 checksum](installers/ubuntu/SHA256SUMS.txt)) — on GitHub, click **Download raw file**.
    *(Recent CI builds are also available under [GitHub Actions artifacts](https://github.com/lixonic/clipcanvas/actions) for 14 days.)*
-2. Double-click the `.deb` file in Ubuntu's app installer, or run:
+2. Double-click the `.deb` file in your software installer, or run:
 
    ```sh
    sudo apt install ./clipcanvas_0.29.0_all.deb
    ```
 
-3. Launch **ClipCanvas** from the Ubuntu applications menu (or run `clipcanvas`).
+3. Launch **ClipCanvas** from your applications menu (or run `clipcanvas`).
 
-First-time installation uses standard Ubuntu packages (GTK 3, GStreamer, FFmpeg). Speech noise removal ships built in; automatic captions perform a one-time speech model download.
+First-time installation pulls standard system packages (GTK 3, GStreamer, FFmpeg). Speech noise removal ships built in; automatic captions perform a one-time speech model download.
 
-To uninstall later, use Ubuntu's app manager or run `sudo apt remove clipcanvas`. Your media, projects, and exports remain untouched.
+To uninstall later, use your app manager or run `sudo apt remove clipcanvas`. Your media, projects, and exports remain untouched.
+
+### Other Linux Distributions (Fedora, Arch, openSUSE, etc.)
+
+ClipCanvas uses standard cross-distro Linux libraries (Python 3.10+, GTK 3, PyGObject, PyCairo, Pillow, GStreamer 1.0, and FFmpeg) and runs directly from the repository — see [Run or Build from Source](#run-or-build-from-source) below.
 
 ### Dedicated Portrait (9:16) Reels & Shorts Workspace
 
@@ -94,7 +100,7 @@ New and reopened `9:16` projects automatically switch to the full-height Portrai
 
 ## Run or Build from Source
 
-ClipCanvas uses Ubuntu's system Python (`/usr/bin/python3`) with GTK 3, GStreamer, and FFmpeg (see [`CONTRIBUTING.md`](CONTRIBUTING.md) for the exact `apt` dependency list and test instructions).
+ClipCanvas uses your system Python (`/usr/bin/python3`) with GTK 3, PyGObject, PyCairo, Pillow, GStreamer 1.0, and FFmpeg (see [`CONTRIBUTING.md`](CONTRIBUTING.md) for the exact `apt` dependency list and test instructions).
 
 ```sh
 # Run directly from the repository
