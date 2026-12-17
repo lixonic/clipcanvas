@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ClipCanvas — Fast, Proxy-Free 4K Video Editing for Linux</title>
+  <meta name="description" content="Free, open-source native GTK video editor for Linux. Play 4K in realtime on the GPU with zero proxies, edit Reels & Shorts in an automatic full-height 9:16 Portrait workspace, remove watermarks, grade color, denoise speech, and generate word-highlighted captions including Malayalam.">
+  <meta name="theme-color" content="#0b0c10">
+
+  <link rel="icon" type="image/svg+xml" href="assets/clipcanvas.svg">
+  <link rel="canonical" href="https://lixonic.github.io/clipcanvas/">
+
+  <!-- Open Graph / Social -->
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://lixonic.github.io/clipcanvas/">
+  <meta property="og:title" content="ClipCanvas — Fast, Proxy-Free 4K Video Editing for Linux">
+  <meta property="og:description" content="Native ~7 MB Linux video editor with realtime 4K GPU preview, automatic 9:16 Portrait workspace, watermark Magic Fill, speech noise removal, and Malayalam word-highlighted captions. Free & MIT open source.">
+  <meta property="og:image" content="https://lixonic.github.io/clipcanvas/assets/og-preview.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="ClipCanvas — Fast, Proxy-Free 4K Video Editing for Linux">
+  <meta name="twitter:description" content="Realtime 4K GPU preview, automatic 9:16 Portrait workspace, watermark Magic Fill, speech denoise, and Malayalam captions in a 6.8 MB native Linux app.">
+  <meta name="twitter:image" content="https://lixonic.github.io/clipcanvas/assets/og-preview.png">
+
+  <!-- Fonts with graceful system fallback -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+Malayalam:wght@600;700&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="bg-ambient" aria-hidden="true">
+    <div class="bg-orb bg-orb-violet"></div>
+    <div class="bg-orb bg-orb-emerald"></div>
+  </div>
+
+  <!-- Top Navigation -->
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="ClipCanvas home">
+        <img src="assets/clipcanvas.svg" width="32" height="32" alt="" class="brand-icon">
+        <span class="brand-name">ClipCanvas</span>
+        <span class="version-chip">v0.29.2</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#portrait">Portrait 9:16</a>
+        <a href="#gpu">4K GPU Engine</a>
+        <a href="#features">Features</a>
+        <a href="#install">Install</a>
+        <a href="https://github.com/lixonic/clipcanvas" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+
+      <div class="header-actions">
+        <a
+          class="btn btn-primary btn-sm"
+          href="https://raw.githubusercontent.com/lixonic/clipcanvas/main/installers/ubuntu/clipcanvas_0.29.2_all.deb"
+          download="clipcanvas_0.29.2_all.deb"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>Download .deb</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero Section -->
+    <section class="hero">
+      <div class="container">
+        <div class="hero-copy">
+          <div class="hero-eyebrow">
+            <span class="dot-live" aria-hidden="true"></span>
+            <span>Native Linux GTK App · Free &amp; MIT Open Source · No Watermarks</span>
+          </div>
+
+          <h1 class="hero-title">
+            Fast, proxy-free <span class="text-gradient">4K video editing</span> for Linux.
+          </h1>
+
+          <p class="hero-subtitle">
+            Color grading, transitions, multi-lane audio, speech noise removal, watermark Magic Fill, word-highlighted captions with Malayalam support, and an <strong>automatic full-height 9:16 Portrait workspace</strong> — all in a lightweight 6.8&nbsp;MB native app that plays 4K in realtime on your GPU.
+          </p>
+
+          <!-- Main Download CTA Block -->
+          <div class="hero-cta-group">
+            <a
+              class="btn btn-primary btn-hero"
+              href="https://raw.githubusercontent.com/lixonic/clipcanvas/main/installers/ubuntu/clipcanvas_0.29.2_all.deb"
+              download="clipcanvas_0.29.2_all.deb"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span class="btn-hero-text">
+                <strong>Download ClipCanvas v0.29.2</strong>
+                <small>Ubuntu, Debian, Mint &amp; Pop!_OS (.deb · 6.8 MB)</small>
+              </span>
+            </a>
+
+            <div class="hero-secondary-actions">
+              <a class="btn btn-secondary" href="#install">
+                <span>Other Linux distros</span>
+              </a>
+              <a class="btn btn-ghost" href="https://github.com/lixonic/clipcanvas" target="_blank" rel="noopener">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-2.16c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11.1 11.1 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+                <span>View Source</span>
+              </a>
+            </div>
+          </div>
+
+          <!-- Quick Terminal One-Liner -->
+          <div class="quick-cmd" role="region" aria-label="Quick install command">
+            <span class="quick-cmd-prompt" aria-hidden="true">$</span>
+            <code id="hero-cmd">sudo apt install ./clipcanvas_0.29.2_all.deb</code>
+            <button type="button" class="copy-btn" data-copy-target="hero-cmd" aria-label="Copy install command">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <span>Copy</span>
+            </button>
+          </div>
+          <p class="hero-footnote">
+            SHA-256: <a href="https://github.com/lixonic/clipcanvas/blob/main/installers/ubuntu/SHA256SUMS.txt" target="_blank" rel="noopener"><code>a01dba4e…cece8af</code></a> · Originals are never modified · <a href="https://github.com/lixonic/clipcanvas/blob/main/CHANGELOG.md" target="_blank" rel="noopener">What’s new in 0.29.2</a>
+          </p>
+        </div>
+
+        <!-- Interactive Workspace Showcase -->
+        <div class="hero-stage">
+          <div class="stage-toolbar">
+            <div class="segmented" role="tablist" aria-label="Switch workspace layout preview">
+              <button
+                type="button"
+                role="tab"
+                id="tab-landscape"
+                class="segmented-btn is-active"
+                aria-selected="true"
+                aria-controls="panel-landscape"
+                data-workspace="landscape"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2.5"/></svg>
+                <span>16:9 Landscape Workspace</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="tab-portrait"
+                class="segmented-btn"
+                aria-selected="false"
+                aria-controls="panel-portrait"
+                data-workspace="portrait"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/></svg>
+                <span>9:16 Portrait Workspace</span>
+                <span class="pill-new">Auto</span>
+              </button>
+            </div>
+
+            <div class="stage-badges">
+              <span class="stage-badge stage-badge-gpu">
+                <span class="badge-dot"></span>Auto (GPU) · 4K Realtime
+              </span>
+              <button type="button" class="stage-zoom-btn" id="hero-zoom-btn" aria-label="Zoom screenshot">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+                <span>Inspect</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="stage-frame">
+            <div id="panel-landscape" role="tabpanel" aria-labelledby="tab-landscape" class="stage-panel is-active">
+              <picture>
+                <source srcset="assets/workspace-landscape.webp" type="image/webp">
+                <img
+                  src="assets/workspace-landscape.png"
+                  width="1580"
+                  height="947"
+                  alt="ClipCanvas landscape workspace editing a 1920x1080 YouTube project with Auto (GPU) preview, filmstrip timeline, transitions, purple audio waveform lane, and yellow spoken-word highlighted captions"
+                  class="stage-img zoomable"
+                  data-full="assets/workspace-landscape.png"
+                  data-caption="Landscape Workspace (16:9 · 1920×1080) — Auto (GPU) realtime preview, filmstrip timeline, transitions, waveform audio lane, and word-highlighted captions."
+                >
+              </picture>
+            </div>
+
+            <div id="panel-portrait" role="tabpanel" aria-labelledby="tab-portrait" class="stage-panel" hidden>
+              <picture>
+                <source srcset="assets/workspace-portrait.webp" type="image/webp">
+                <img
+                  src="assets/workspace-portrait.png"
+                  width="1460"
+                  height="947"
+                  alt="ClipCanvas automatic full-height Portrait workspace editing a 1080x1920 Instagram Reel with full-height right canvas, left media library and timeline, and spoken-word highlighted caption"
+                  class="stage-img zoomable"
+                  data-full="assets/workspace-portrait.png"
+                  data-caption="Automatic Portrait Workspace (9:16 · 1080×1920) — Full-height vertical canvas on the right with media library, controls, and timeline stacked cleanly on the left."
+                >
+              </picture>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Proof / Metrics Strip -->
+    <section class="metrics-strip" aria-label="Key highlights">
+      <div class="container">
+        <div class="metrics-grid">
+          <div class="metric-card">
+            <div class="metric-value">6.8 MB</div>
+            <div class="metric-label">Lightweight native GTK3 installer — launches instantly, zero Electron bloat</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-value">4K GPU</div>
+            <div class="metric-label">OpenGL realtime compositing directly from originals — no MP4 proxies or stalls</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-value">~15 ms</div>
+            <div class="metric-label">Random-access 4K scrubbing via memory-mapped cache &amp; O(log N) timeline index</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-value">MIT</div>
+            <div class="metric-label">100% free, open source &amp; local — no account, no subscription, no export watermark</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Spotlight 1: Automatic Full-Height Portrait Workspace -->
+    <section id="portrait" class="spotlight section-pad">
+      <div class="container">
+        <div class="spotlight-grid">
+          <div class="spotlight-copy reveal">
+            <span class="section-kicker kicker-violet">Built for Reels, Shorts &amp; TikTok</span>
+            <h2 class="section-title">Automatic full-height 9:16 Portrait workspace.</h2>
+            <p class="section-lead">
+              Most desktop video editors cram vertical <code>9:16</code> footage into a tiny pillarboxed strip at the top of a widescreen window. ClipCanvas refuses to make you squint.
+            </p>
+            <p class="body-muted">
+              Whenever you start or reopen a <code>9:16</code> project, ClipCanvas automatically flips into a dedicated side-by-side <strong>Portrait workspace</strong> — giving your vertical video the entire height of the window on the right while stacking your media tiles, editing controls, and timeline cleanly on the left. Switch back to <code>16:9</code> or <code>1:1</code> and it adapts automatically.
+            </p>
+
+            <ul class="check-list">
+              <li>
+                <span class="check-icon" aria-hidden="true">✓</span>
+                <span><strong>Full-height vertical canvas</strong> with crisp caption &amp; overlay alignment</span>
+              </li>
+              <li>
+                <span class="check-icon" aria-hidden="true">✓</span>
+                <span><strong>60 fps live canvas dragging</strong> for overlay videos, images, and text titles</span>
+              </li>
+              <li>
+                <span class="check-icon" aria-hidden="true">✓</span>
+                <span><strong>Expand preview</strong> button beside Fit to inspect the whole frame distraction-free</span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="spotlight-media reveal">
+            <div class="media-window">
+              <div class="media-window-bar">
+                <span class="win-dot"></span><span class="win-dot"></span><span class="win-dot"></span>
+                <span class="media-window-title">9:16 · Instagram Reel · 1080 × 1920 — Auto Portrait Layout</span>
+              </div>
+              <picture>
+                <source srcset="assets/workspace-portrait.webp" type="image/webp">
+                <img
+                  src="assets/workspace-portrait.png"
+                  width="1460"
+                  height="947"
+                  loading="lazy"
+                  alt="ClipCanvas 9:16 Portrait workspace showing full-height vertical preview on the right and media plus timeline on the left"
+                  class="zoomable"
+                  data-full="assets/workspace-portrait.png"
+                  data-caption="Automatic 9:16 Portrait Workspace — Full-height vertical preview on the right, media & timeline on the left."
+                >
+              </picture>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Spotlight 2: Realtime 4K GPU Preview & Fast Export -->
+    <section id="gpu" class="spotlight spotlight-alt section-pad">
+      <div class="container">
+        <div class="gpu-panel reveal">
+          <div class="gpu-header">
+            <span class="section-kicker kicker-emerald">Realtime 4K OpenGL Engine</span>
+            <h2 class="section-title">Play 4K originals in realtime. Skip the proxy waiting room.</h2>
+            <p class="section-lead">
+              ClipCanvas composites planar YUV → RGB, primary color grading, transitions, video overlays, and captions directly on your GPU via OpenGL (<code>Gtk.GLArea</code>), paired with persistent GStreamer decoder pools and a decoupled audio master clock.
+            </p>
+          </div>
+
+          <div class="gpu-pillars">
+            <div class="gpu-pillar">
+              <div class="pillar-icon pillar-emerald" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              </div>
+              <h3>Zero-Proxy GPU Compositing</h3>
+              <p>Cut, grade, and layer 4K clips right off disk with 0.85 s lookahead pre-roll and automatic opaque occlusion culling. Falls back seamlessly to FFmpeg for specialty CPU filters.</p>
+            </div>
+
+            <div class="gpu-pillar">
+              <div class="pillar-icon pillar-violet" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+              </div>
+              <h3>Instant 4K Scrubbing &amp; Long Timelines</h3>
+              <p>Background memory-mapped scrub cache delivers ~15 ms random-access frames while O(log N) timeline indexing handles up to 600 clips smoothly.</p>
+            </div>
+
+            <div class="gpu-pillar">
+              <div class="pillar-icon pillar-mint" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              </div>
+              <h3>VAAPI Hardware MP4 &amp; Lossless MKV</h3>
+              <p>Export from untouched originals at full canvas resolution: Maximum quality MP4 (Fast, Balanced, or Efficient with automatic VAAPI hardware probing) or Lossless master MKV.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bento Feature Grid -->
+    <section id="features" class="features section-pad">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-kicker kicker-violet">Everything You Need, Nothing You Don’t</span>
+          <h2 class="section-title">Focused tools for real creators.</h2>
+          <p class="section-lead">
+            No bloated stock-media walls or paywalled effects. Every tool in ClipCanvas is engineered for fast, local, non-destructive editing.
+          </p>
+        </div>
+
+        <div class="bento-grid">
+          <!-- Card 1: Captions + Malayalam (Wide) -->
+          <article class="bento-card bento-wide reveal">
+            <div class="bento-top">
+              <span class="bento-tag tag-yellow">Speech-to-Text · Offline</span>
+              <div class="lang-toggle" role="group" aria-label="Caption preview language">
+                <button type="button" class="lang-btn is-active" data-caption-lang="en">English</button>
+                <button type="button" class="lang-btn" data-caption-lang="ml">മലയാളം</button>
+              </div>
+            </div>
+            <h3>Word-highlighted captions &amp; dedicated Malayalam support</h3>
+            <p>
+              Generate speech-timed captions automatically with language detection or a dedicated offline <strong>Malayalam</strong> model — shipping with bundled <em>Noto Sans Malayalam</em>, <em>Manjari</em>, and <em>Anek Malayalam</em> fonts, yellow spoken-word tracking, reusable cross-project style presets, and SRT import/export.
+            </p>
+            <div class="caption-demo" aria-live="off">
+              <div class="caption-demo-screen">
+                <div class="caption-demo-line" id="caption-demo-line"></div>
+              </div>
+              <div class="caption-demo-meta">
+                <span>Spoken-word Highlight · Reusable style presets · SRT export</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Card 2: Watermark Magic Fill -->
+          <article class="bento-card reveal">
+            <div class="bento-top">
+              <span class="bento-tag tag-violet">Magic Fill &amp; Repair</span>
+            </div>
+            <h3>Watermark Magic Fill &amp; manual box repair</h3>
+            <p>
+              Automatically detect and remove visible Gemini sparkles on 720p/1080p footage — including drifting, disappearing, or secondary sparkles across multiple passes. Or right-click any clip to <strong>Mark watermark region…</strong>, draw a box, compare before/after, and patch stationary marks cleanly.
+            </p>
+            <div class="mini-pills">
+              <span>Multi-pass sparkle removal</span>
+              <span>Tracked time-bounded masks</span>
+              <span>Before / After compare</span>
+            </div>
+          </article>
+
+          <!-- Card 3: Multi-lane Audio & Denoise (Half) -->
+          <article class="bento-card bento-half reveal">
+            <div class="bento-top">
+              <span class="bento-tag tag-mint">Audio Studio</span>
+            </div>
+            <h3>Multi-lane audio, speech denoise &amp; voice FX</h3>
+            <p>
+              Layer 16/24-bit PCM &amp; 32-bit float WAV and MP3 across unlimited lanes with peak-accurate waveforms and draggable fade handles. Clean recordings with built-in local <strong>Speech Noise Removal</strong>, extract audio, adjust pitch-preserving speed (<code>0.25×–4×</code>), and audition <strong>Amplify, EQ, Echo &amp; Compressor</strong> live.
+            </p>
+            <div class="waveform-art" aria-hidden="true">
+              <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+            </div>
+          </article>
+
+          <!-- Card 4: Color Grading & Direct Mouse Crop (Half) -->
+          <article class="bento-card bento-half reveal">
+            <div class="bento-top">
+              <span class="bento-tag tag-emerald">Picture &amp; Color</span>
+            </div>
+            <h3>Cinematic color grading &amp; direct mouse crop</h3>
+            <p>
+              Apply curated looks — <strong>Pixar-inspired, Crayon drawing, Adventure, Horror, Romantic &amp; Mystery</strong> — plus exposure, contrast, gamma, shadows, saturation, and one-click original comparison. Left-click directly on the preview to pan and corner-zoom/crop (<code>100–400%</code>).
+            </p>
+            <div class="swatch-row" aria-hidden="true">
+              <span class="swatch" style="--sw:#f97316">Adventure</span>
+              <span class="swatch" style="--sw:#a855f7">Pixar</span>
+              <span class="swatch" style="--sw:#eab308">Crayon</span>
+              <span class="swatch" style="--sw:#ec4899">Romantic</span>
+              <span class="swatch" style="--sw:#38bdf8">Mystery</span>
+            </div>
+          </article>
+
+          <!-- Card 5: Transitions & Visual Layers (Wide) -->
+          <article class="bento-card bento-wide reveal">
+            <div class="bento-top">
+              <span class="bento-tag tag-violet">Motion &amp; Compositing</span>
+            </div>
+            <h3>9 illustrated transitions, video overlays &amp; animated layers</h3>
+            <p>
+              Add Dissolve, Slide, Circle Wipe, Colour Wipe, Line Wipe, Flow, Stack, and Match &amp; Move between clips — or hit <strong>Apply to all clips</strong> in a single Undo step. Stack text titles, logos, and picture-in-picture <strong>overlay videos</strong> (complete with their own timeline filmstrip, color grading, audio lane &amp; voice effects), entry/exit animations, and attached sound cues.
+            </p>
+            <div class="mini-pills">
+              <span>Apply to all joins</span>
+              <span>PiP overlay audio &amp; filmstrip</span>
+              <span>Slow zoom on photo clips</span>
+              <span>Solid color cards</span>
+            </div>
+          </article>
+
+          <!-- Card 6: Non-Destructive Projects -->
+          <article class="bento-card reveal">
+            <div class="bento-top">
+              <span class="bento-tag tag-emerald">Local &amp; Safe</span>
+            </div>
+            <h3>Non-destructive <code>.clip</code> projects</h3>
+            <p>
+              Originals are never altered. Projects save cleanly as <code>.clip</code> files with <strong>30-second automatic crash recovery</strong>, missing-media relinking, and <strong>Save portable copy</strong> to archive a project and all its media in one folder.
+            </p>
+            <div class="mini-pills">
+              <span>30s crash recovery</span>
+              <span>Missing-media relink</span>
+              <span>Portable project copy</span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Fast Keyboard Workflow Strip -->
+    <section class="shortcuts-section section-pad-sm">
+      <div class="container">
+        <div class="shortcuts-card reveal">
+          <div class="shortcuts-head">
+            <h3>Built for keyboard-first speed</h3>
+            <p>Non-destructive <code>.clip</code> projects with full Undo/Redo, batch multi-select editing, and 30-second automatic crash recovery.</p>
+          </div>
+          <div class="shortcut-grid">
+            <div class="shortcut-item"><kbd>Space</kbd><span>Play / Pause</span></div>
+            <div class="shortcut-item"><kbd>S</kbd><span>Split at playhead</span></div>
+            <div class="shortcut-item"><kbd>Ctrl</kbd> + <kbd>Wheel</kbd><span>Zoom timeline / canvas</span></div>
+            <div class="shortcut-item"><kbd>Shift</kbd> + <kbd>Right-Click</kbd><span>Select all same type</span></div>
+            <div class="shortcut-item"><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Shift+Z</kbd><span>Undo / Redo</span></div>
+            <div class="shortcut-item"><kbd>Esc</kbd><span>Exit expanded preview</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Installation Section -->
+    <section id="install" class="install-section section-pad">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-kicker kicker-emerald">Install in Under a Minute</span>
+          <h2 class="section-title">Get ClipCanvas on your Linux machine.</h2>
+          <p class="section-lead">
+            Install the signed-checksum <code>.deb</code> on Ubuntu/Debian derivatives, or run directly from source on Fedora, Arch, openSUSE, and any distro with GTK 3, GStreamer, and FFmpeg.
+          </p>
+        </div>
+
+        <div class="install-card reveal">
+          <div class="install-tabs" role="tablist" aria-label="Choose Linux distribution">
+            <button type="button" role="tab" id="install-tab-deb" class="install-tab is-active" aria-selected="true" aria-controls="install-panel-deb" data-install="deb">
+              Ubuntu / Debian / Mint / Pop!_OS (.deb)
+            </button>
+            <button type="button" role="tab" id="install-tab-source" class="install-tab" aria-selected="false" aria-controls="install-panel-source" data-install="source">
+              Fedora / Arch / openSUSE (Source)
+            </button>
+          </div>
+
+          <!-- DEB Tab -->
+          <div id="install-panel-deb" role="tabpanel" aria-labelledby="install-tab-deb" class="install-panel is-active">
+            <div class="install-deb-top">
+              <div>
+                <div class="install-version-row">
+                  <h3>ClipCanvas v0.29.2</h3>
+                  <span class="meta-pill">6.8 MB</span>
+                  <span class="meta-pill">Architecture: all</span>
+                  <span class="meta-pill">MIT License</span>
+                </div>
+                <p class="body-muted">
+                  First-time installation automatically pulls standard system packages (GTK 3, GStreamer, FFmpeg). Speech noise removal works out of the box; automatic captions perform a one-time offline model download.
+                </p>
+              </div>
+              <a
+                class="btn btn-primary btn-lg"
+                href="https://raw.githubusercontent.com/lixonic/clipcanvas/main/installers/ubuntu/clipcanvas_0.29.2_all.deb"
+                download="clipcanvas_0.29.2_all.deb"
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>Download clipcanvas_0.29.2_all.deb</span>
+              </a>
+            </div>
+
+            <div class="code-block">
+              <div class="code-block-header">
+                <span>Install via terminal (or double-click the .deb in your software installer)</span>
+                <button type="button" class="copy-btn" data-copy-target="deb-install-code">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  <span>Copy</span>
+                </button>
+              </div>
+              <pre><code id="deb-install-code">sudo apt install ./clipcanvas_0.29.2_all.deb
+clipcanvas</code></pre>
+            </div>
+
+            <div class="checksum-box">
+              <div class="checksum-label">SHA-256 checksum</div>
+              <div class="checksum-row">
+                <code id="deb-sha256">a01dba4e7edf04c84b65205a14c59b65afb766af31bece0b3369469e5cece8af</code>
+                <button type="button" class="copy-btn" data-copy-target="deb-sha256">
+                  <span>Copy</span>
+                </button>
+                <a class="checksum-link" href="https://github.com/lixonic/clipcanvas/blob/main/installers/ubuntu/SHA256SUMS.txt" target="_blank" rel="noopener">All SHA256SUMS →</a>
+              </div>
+            </div>
+          </div>
+
+          <!-- Source Tab -->
+          <div id="install-panel-source" role="tabpanel" aria-labelledby="install-tab-source" class="install-panel" hidden>
+            <p class="body-muted">
+              ClipCanvas runs directly from the repository on any Linux distribution with Python 3.10+, GTK 3, PyGObject, PyCairo, Pillow, GStreamer 1.0, and FFmpeg. You can also build a fresh <code>.deb</code> locally without <code>sudo</code>.
+            </p>
+
+            <div class="code-block">
+              <div class="code-block-header">
+                <span>Clone &amp; run directly from source</span>
+                <button type="button" class="copy-btn" data-copy-target="source-install-code">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  <span>Copy</span>
+                </button>
+              </div>
+              <pre><code id="source-install-code">git clone https://github.com/lixonic/clipcanvas.git
+cd clipcanvas
+/usr/bin/python3 -m clipcanvas</code></pre>
+            </div>
+
+            <p class="body-muted source-note">
+              See <a href="https://github.com/lixonic/clipcanvas/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">CONTRIBUTING.md</a> for the exact package list and test instructions, or download recent CI builds from <a href="https://github.com/lixonic/clipcanvas/actions" target="_blank" rel="noopener">GitHub Actions</a>.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Open Source Final CTA -->
+    <section class="final-cta section-pad">
+      <div class="container">
+        <div class="final-cta-card reveal">
+          <img src="assets/clipcanvas.svg" width="56" height="56" alt="" class="final-cta-icon">
+          <h2>Open source. Local-first. Always yours.</h2>
+          <p>
+            Clone the repository, inspect every line, or customize ClipCanvas to fit your workflow — released under the MIT License with zero lock-in.
+          </p>
+          <div class="final-cta-actions">
+            <a
+              class="btn btn-primary btn-lg"
+              href="https://raw.githubusercontent.com/lixonic/clipcanvas/main/installers/ubuntu/clipcanvas_0.29.2_all.deb"
+              download="clipcanvas_0.29.2_all.deb"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>Download ClipCanvas v0.29.2 (.deb)</span>
+            </a>
+            <a class="btn btn-secondary btn-lg" href="https://github.com/lixonic/clipcanvas" target="_blank" rel="noopener">
+              <span>Star on GitHub</span>
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="assets/clipcanvas.svg" width="24" height="24" alt="">
+        <span>ClipCanvas</span>
+        <span class="footer-sep">·</span>
+        <span class="footer-license">MIT License</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/lixonic/clipcanvas" target="_blank" rel="noopener">Repository</a>
+        <a href="https://github.com/lixonic/clipcanvas/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+        <a href="https://github.com/lixonic/clipcanvas#documentation" target="_blank" rel="noopener">Docs</a>
+        <a href="https://github.com/lixonic/clipcanvas/issues" target="_blank" rel="noopener">Issues</a>
+        <a href="https://github.com/lixonic/clipcanvas/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Full-size Screenshot Lightbox -->
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Full-size screenshot preview" hidden>
+    <div class="lightbox-backdrop" data-lightbox-close></div>
+    <div class="lightbox-dialog">
+      <button type="button" class="lightbox-close" data-lightbox-close aria-label="Close preview">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+      <img id="lightbox-img" src="" alt="">
+      <p id="lightbox-caption"></p>
+    </div>
+  </div>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

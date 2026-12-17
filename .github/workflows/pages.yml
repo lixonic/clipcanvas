@@ -1,0 +1,56 @@
+name: Publish landing page to gh-pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gh-pages
+  cancel-in-progress: true
+
+jobs:
+  publish-gh-pages:
+    name: Sync site/ to gh-pages branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Deploy site/ to gh-pages branch
+        run: |
+          staging="$(mktemp -d)"
+          cp -a site/. "$staging/"
+          touch "$staging/.nojekyll"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+            git fetch origin gh-pages:gh-pages
+            git checkout gh-pages
+            git rm -rf --ignore-unmatch .
+          else
+            git checkout --orphan gh-pages
+            git rm -rf --ignore-unmatch .
+          fi
+
+          cp -a "$staging/." .
+          rm -rf "$staging"
+
+          git add -A
+          if git diff --cached --quiet; then
+            echo "gh-pages is already up to date."
+          else
+            git commit -m "Deploy landing page from ${{ github.sha }}"
+            git push origin gh-pages
+          fi
