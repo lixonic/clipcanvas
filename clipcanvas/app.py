@@ -1367,9 +1367,12 @@ class ClipCanvasWindow(Gtk.Window):
 
     def draw_layers(self,cr,rect):
         from . import visuals
+        selected=self.selected_item() if self.selected and self.selected[0]=='layers' else None
         if not self.canvas.composited:
-            selected=self.selected_item() if self.selected and self.selected[0]=='layers' else None
             visuals.draw(cr,self.project,self.playhead,rect,selected=selected,assets=self.layer_tools.assets)
+        elif selected and (self.layer_tools.drag or not self.canvas.playing):
+            if float(selected.get('start',0))<=self.playhead<float(selected.get('end',0)):
+                visuals.draw_selection(cr,self.project,selected,rect)
         self.crop_tools.draw(cr)
 
     def canvas_press(self,event):
@@ -3151,7 +3154,7 @@ class ClipCanvasWindow(Gtk.Window):
                 self._drag_frame_busy=False
                 if self.closed:return False
                 current=serial==self._drag_frame_serial
-                if (current or self._drag_scrubbing) and (self._drag_scrubbing or self._scrub_settling):
+                if (current or self._drag_scrubbing) and (self._drag_scrubbing or self._scrub_settling) and not self.layer_tools.drag:
                     fast=bool(self._drag_scrubbing)
                     if self.canvas.scrub_project(self.project,seconds,fast=fast):
                         text=self._preview_status_text(scrubbing=fast,used_proxy=False)
@@ -3172,7 +3175,7 @@ class ClipCanvasWindow(Gtk.Window):
             # While the pointer is moving, show completed frames instead of
             # starving the preview whenever a newer request is already queued.
             # Once released, only the final target may replace the picture.
-            if not cancel.is_set() and (current or self._drag_scrubbing) and (self._drag_scrubbing or self._scrub_settling):
+            if not cancel.is_set() and not self.layer_tools.drag and (current or self._drag_scrubbing) and (self._drag_scrubbing or self._scrub_settling):
                 if picture:
                     self.canvas.set_composed_frame(picture,duration)
                     text=self._preview_status_text(scrubbing=self._drag_scrubbing,used_proxy=picture.get('used_proxy'))
@@ -3215,25 +3218,36 @@ class ClipCanvasWindow(Gtk.Window):
         if self.closed or serial!=self.scrub_serial:return False
         candidates=[(c,t) for c,t in zip(self.project['clips'],model.timeline(self.project)) if t['start']<=seconds<t['start']+t['duration']]
         if not candidates:return False
-        if any(model.is_image(item) or watermark.active(item) for item,_ in candidates):
-            return self.scrub_frame(serial,seconds)
-        if model.is_card(candidates[-1][0]):
-            pix=GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB,False,8,64,64)
-            pix.fill(int(candidates[-1][0]['color'][1:]+'ff',16))
-            self.display_still(pix,candidates[-1][0]);return False
         item,timing=candidates[-1];item=copy.deepcopy(item)
-        at=item['in']+(seconds-timing['start'])*item.get('speed',1)
-        target=self.temp/f'scrub-{serial}.png'
         overlays=[copy.deepcopy(layer) for layer in self.project.get('layers',[]) if layer['kind']=='video' and layer['start']<=seconds<layer['end']]
         raw_edge=self.canvas.preview_edge
         overlay_frames=[];preview_edge=(raw_edge if isinstance(raw_edge,int) and raw_edge>0 else max(self.project['width'],self.project['height']))
+        if model.is_card(item) and not overlays:
+            pix=GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB,False,8,64,64)
+            pix.fill(int(item['color'][1:]+'ff',16))
+            self.display_still(pix,item);return False
+        at=item.get('in',0)+(seconds-timing['start'])*item.get('speed',1)
+        target=self.temp/f'scrub-{serial}.png'
+        is_image=model.is_image(item)
+        is_card=model.is_card(item)
+        use_base_render=(not is_card and not is_image and watermark.active(item))
+        base_snapshot=None
+        if use_base_render:
+            base_snapshot=copy.deepcopy(self.project)
+            base_snapshot['layers']=[];base_snapshot['captions']=[]
+        base_result={'pixbuf':None,'composed_base':False}
         def finish(error):
             if not self.closed and serial==self.scrub_serial and not self.preview_key and not self.canvas.live:
                 if error:self.set_status(str(error))
                 else:
                     for layer_id,path in overlay_frames:
                         self.layer_tools.assets[layer_id]=GdkPixbuf.Pixbuf.new_from_file(str(path))
-                    self.display_still(GdkPixbuf.Pixbuf.new_from_file(str(target)),item)
+                    if base_result['composed_base'] and base_result['pixbuf'] is not None:
+                        self.canvas.set_still(base_result['pixbuf'],fit='fit')
+                    elif base_result['pixbuf'] is not None:
+                        self.display_still(base_result['pixbuf'],item)
+                    elif target.is_file():
+                        self.display_still(GdkPixbuf.Pixbuf.new_from_file(str(target)),item)
                     self.preview_label.set_text('Editing frame · press play for full mix')
             target.unlink(missing_ok=True)
             for _,path in overlay_frames:path.unlink(missing_ok=True)
@@ -3241,7 +3255,20 @@ class ClipCanvasWindow(Gtk.Window):
         def work():
             if serial!=self.scrub_serial:return
             try:
-                engine.thumbnail(item['path'],target,at=at,width=preview_edge,height=preview_edge)
+                if is_card:
+                    pix=GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB,False,8,64,64)
+                    pix.fill(int(item['color'][1:]+'ff',16))
+                    base_result['pixbuf']=pix
+                elif is_image:
+                    base_result['pixbuf']=GdkPixbuf.Pixbuf.new_from_file_at_scale(item['path'],preview_edge,preview_edge,True).apply_embedded_orientation()
+                elif use_base_render:
+                    pic=engine.preview_frame(base_snapshot,seconds,preview_edge=preview_edge,auto_proxy=self._auto_proxy)
+                    base_result['pixbuf']=GdkPixbuf.Pixbuf.new_from_bytes(
+                        GLib.Bytes.new(pic['pixels']),GdkPixbuf.Colorspace.RGB,False,8,
+                        pic['width'],pic['height'],pic.get('stride',pic['width']*3))
+                    base_result['composed_base']=True
+                else:
+                    engine.thumbnail(item['path'],target,at=at,width=preview_edge,height=preview_edge)
                 for layer in overlays:
                     if serial!=self.scrub_serial:break
                     frame=self.temp/f'overlay-{layer["id"]}-{serial}.png'

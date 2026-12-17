@@ -493,6 +493,23 @@ def active_captions(project, seconds):
             if float(cue['start']) <= seconds < float(cue['end'])]
 
 
+def draw_selection(cr, project, item, rect):
+    """Draw the lightweight interactive selection outline for one layer."""
+    if not item:
+        return
+    cr.save()
+    cr.rectangle(*rect)
+    cr.clip()
+    x, y, w, h = bounds(project, item, rect)
+    cr.translate(x+w/2, y+h/2)
+    cr.rotate(math.radians(float(item.get('rotation', 0))))
+    cr.set_source_rgba(.65, .40, 1, 1)
+    cr.set_line_width(2)
+    cr.rectangle(-w/2, -h/2, w, h)
+    cr.stroke()
+    cr.restore()
+
+
 def draw(cr, project, seconds, rect, selected=None, assets=None):
     """Paint active visual layers and captions, in the same order as export.
 
@@ -507,15 +524,7 @@ def draw(cr, project, seconds, rect, selected=None, assets=None):
         if max(float(item.get('start', 0)), item.get('_suppress_until', 0)) <= seconds < float(item.get('end', 0)):
             _paint(cr, project, item, rect, assets, seconds)
             if selected in (item.get('id'), item):
-                x, y, w, h = bounds(project, item, rect)
-                cr.save()
-                cr.translate(x+w/2, y+h/2)
-                cr.rotate(math.radians(float(item.get('rotation', 0))))
-                cr.set_source_rgba(.65, .40, 1, 1)
-                cr.set_line_width(2)
-                cr.rectangle(-w/2, -h/2, w, h)
-                cr.stroke()
-                cr.restore()
+                draw_selection(cr, project, item, rect)
     cues = active_captions(project, seconds)
     for cue in cues:
         _paint(cr, project, caption_item(project, cue['text'], cue), rect, seconds=seconds)

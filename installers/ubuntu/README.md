@@ -1,15 +1,14 @@
 # Ubuntu / Debian installers
 
-`clipcanvas_0.29.1_all.deb` is the current native Linux (`.deb`) release. It updates
-the preview mode selector to **Auto (GPU)** to match the OpenGL Realtime 4K GPU
-Preview Engine (`Gtk.GLArea` + `libepoxy`, no proxies or buffering stalls), includes
-the background memory-mapped scrub cache, and supports overlay video audio & color
-grading.
+`clipcanvas_0.29.2_all.deb` is the current native Linux (`.deb`) release. It fixes
+dragging and moving overlay images, overlay videos, and text layers on the preview
+canvas in both Portrait (`9:16`) and Landscape workspaces (including live GPU overlay
+dragging and watermark-repaired CPU-fallback clips).
 
 Download the `.deb` and `SHA256SUMS.txt`; on GitHub choose **Download raw file**.
 
 ```sh
-sudo apt install ./clipcanvas_0.29.1_all.deb
+sudo apt install ./clipcanvas_0.29.2_all.deb
 ```
 
 Save and reopen an already-running ClipCanvas session after upgrading. Installation

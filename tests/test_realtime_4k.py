@@ -285,6 +285,126 @@ class GLRendererAndRealtime4KTests(unittest.TestCase):
             else:
                 os.environ['CLIPCANVAS_AUDIO_SINK'] = old_sink
 
+    def test_portrait_overlay_drag_via_gdk_events_realtime_and_watermark_fallback(self):
+        """Real GDK events over reparented Portrait VideoCanvas drag video, image, and text overlays."""
+        import cairo
+        from gi.repository import Gdk
+        from clipcanvas import visuals
+        from clipcanvas.app import ClipCanvasWindow
+
+        old_sink = os.environ.get('CLIPCANVAS_AUDIO_SINK')
+        os.environ['CLIPCANVAS_AUDIO_SINK'] = 'fakesink'
+        logo = self.root / 'drag-logo.png'
+        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 96, 96)
+        cr = cairo.Context(surf)
+        cr.set_source_rgba(1.0, 0.85, 0.1, 1.0)
+        cr.paint()
+        surf.write_to_png(str(logo))
+
+        w = ClipCanvasWindow(recovery_dir=self.root / 'drag-recovery')
+        try:
+            w.resize(1100, 760)
+            w.show_all()
+            _pump(lambda: w.get_window() is not None, timeout=3.0)
+
+            # Build a 9:16 portrait project (triggers Portrait workspace reparenting!)
+            proj = model.new_project(1080, 1920)
+            proj['clips'] = [model.new_clip(str(self.vid_a))]
+            ov_vid = model.new_visual(str(self.ov_vid), kind='video', start=0.0, end=2.0)
+            ov_vid.update(x=0.5, y=0.28, width=0.8, height=0.35)
+            ov_img = model.new_visual(str(logo), kind='image', start=0.0, end=2.0)
+            ov_img.update(x=0.5, y=0.08, width=0.22, height=0.10)
+            ov_txt = model.new_text('Drag test', start=0.0, end=2.0)
+            ov_txt.update(x=0.5, y=0.62, width=0.7, height=0.16)
+            proj['layers'] = [ov_vid, ov_img, ov_txt]
+            clip_path = self.root / 'portrait-drag.clip'
+            model.save_project(proj, str(clip_path))
+
+            w.open_project(str(clip_path))
+            _pump(lambda: w.canvas.get_window() is not None and w.canvas.gl_ready, timeout=3.0)
+            if not w.canvas.gl_ready:
+                self.skipTest('OpenGL GLArea unavailable in this environment')
+            _pump(lambda: (
+                w.workspace_mode == 'portrait'
+                and w.canvas.realtime
+                and w.canvas._gl_scene is not None
+                and w.canvas._gl_scene.base_a is not None
+                and bool(w.canvas._gl_scene.overlays)
+                and not w._scrub_settling
+            ), timeout=5.0)
+            self.assertEqual(w.workspace_mode, 'portrait')
+            self.assertTrue(w.canvas.realtime)
+
+            # Verify GDK window ownership & event bubbling target after Portrait reparenting.
+            cw = w.canvas.get_window()
+            ow = w.canvas._overlay_area.get_window()
+            self.assertIsNotNone(cw)
+            self.assertIsNotNone(ow)
+            self.assertNotEqual(cw, w.get_window())
+            top_child = cw.get_children()[0]
+            self.assertEqual(top_child.get_children()[0], ow)
+            self.assertTrue(bool(ow.get_events() & Gdk.EventMask.BUTTON_PRESS_MASK))
+            self.assertTrue(bool(ow.get_events() & Gdk.EventMask.POINTER_MOTION_MASK))
+
+            ptr = w.get_display().get_default_seat().get_pointer()
+            def send(etype, x, y, button=1, state=0):
+                ev = Gdk.Event.new(etype)
+                ev.window = ow
+                ev.set_device(ptr)
+                ev.x = float(x)
+                ev.y = float(y)
+                ev.state = state
+                if etype in (Gdk.EventType.BUTTON_PRESS, Gdk.EventType.BUTTON_RELEASE):
+                    ev.button = button
+                Gtk.main_do_event(ev)
+
+            rect = w.canvas._view_rect()
+            for idx in (2, 1, 0):  # text, image, video
+                item = w.project['layers'][idx]
+                x0, y0 = item['x'], item['y']
+                bx, by, bw, bh = visuals.bounds(w.project, item, rect)
+                cx, cy = bx + bw / 2.0, by + bh / 2.0
+                before_px = bytes(w.canvas.frame.get_pixels())
+                send(Gdk.EventType.BUTTON_PRESS, cx, cy)
+                self.assertIsNotNone(w.layer_tools.drag, f'Failed to pick layer {idx} ({item["kind"]})')
+                self.assertTrue(w.layer_tools.drag['realtime'])
+                send(Gdk.EventType.MOTION_NOTIFY, cx + 30, cy + 25, state=Gdk.ModifierType.BUTTON1_MASK)
+                _pump(lambda: False, timeout=0.05)
+                after_px = bytes(w.canvas.frame.get_pixels())
+                self.assertNotEqual(before_px, after_px, f'GPU pixels did not move for layer {idx} ({item["kind"]})')
+                send(Gdk.EventType.BUTTON_RELEASE, cx + 30, cy + 25)
+                self.assertIsNone(w.layer_tools.drag)
+                self.assertTrue(w.canvas.realtime)
+                self.assertGreater(item['x'], x0 + 0.03)
+                self.assertGreater(item['y'], y0 + 0.02)
+
+            # Now test CPU-fallback watermarked clip: dragging must NOT flip composited=True mid-drag!
+            w.project['clips'][0]['watermark_region'] = [0.75, 0.05, 0.95, 0.15]
+            w.changed()
+            _pump(lambda: not w.scrub_timer and not w._scrub_settling and w.canvas.frame is not None, timeout=4.0)
+            self.assertFalse(w.canvas.realtime)
+            item = w.project['layers'][0]
+            x0, y0 = item['x'], item['y']
+            bx, by, bw, bh = visuals.bounds(w.project, item, rect)
+            cx, cy = bx + bw / 2.0, by + bh / 2.0
+            send(Gdk.EventType.BUTTON_PRESS, cx, cy)
+            self.assertIsNotNone(w.layer_tools.drag)
+            _pump(lambda: not w.scrub_timer, timeout=1.0)
+            _pump(lambda: False, timeout=0.5)
+            self.assertFalse(w.canvas.composited, 'source_scrub_frame flipped composited=True on watermarked clip')
+            send(Gdk.EventType.MOTION_NOTIFY, cx - 25, cy + 20, state=Gdk.ModifierType.BUTTON1_MASK)
+            send(Gdk.EventType.BUTTON_RELEASE, cx - 25, cy + 20)
+            self.assertLess(item['x'], x0 - 0.02)
+            self.assertGreater(item['y'], y0 + 0.01)
+        finally:
+            w.cleanup()
+            w.destroy()
+            _pump(lambda: False, timeout=0.05)
+            if old_sink is None:
+                os.environ.pop('CLIPCANVAS_AUDIO_SINK', None)
+            else:
+                os.environ['CLIPCANVAS_AUDIO_SINK'] = old_sink
+
 
 if __name__ == '__main__':
     unittest.main()

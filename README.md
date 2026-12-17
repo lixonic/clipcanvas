@@ -20,12 +20,12 @@ Most desktop editors squeeze `9:16` footage into a narrow pillarboxed strip at t
 
 ### Ubuntu, Debian, Linux Mint & Pop!_OS (`.deb`)
 
-1. Download [`clipcanvas_0.29.1_all.deb`](installers/ubuntu/clipcanvas_0.29.1_all.deb) ([SHA-256 checksum](installers/ubuntu/SHA256SUMS.txt)) — on GitHub, click **Download raw file**.
+1. Download [`clipcanvas_0.29.2_all.deb`](installers/ubuntu/clipcanvas_0.29.2_all.deb) ([SHA-256 checksum](installers/ubuntu/SHA256SUMS.txt)) — on GitHub, click **Download raw file**.
    *(Recent CI builds are also available under [GitHub Actions artifacts](https://github.com/lixonic/clipcanvas/actions) for 14 days.)*
 2. Double-click the `.deb` file in your software installer, or run:
 
    ```sh
-   sudo apt install ./clipcanvas_0.29.1_all.deb
+   sudo apt install ./clipcanvas_0.29.2_all.deb
    ```
 
 3. Launch **ClipCanvas** from your applications menu (or run `clipcanvas`).

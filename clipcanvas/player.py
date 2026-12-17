@@ -38,8 +38,7 @@ class VideoCanvas(Gtk.EventBox):
 
     def __init__(self):
         super().__init__()
-        self.set_visible_window(False)
-        self.set_above_child(True)
+        self.set_visible_window(True)
         self.set_hexpand(True)
         self.set_vexpand(True)
         self.set_size_request(240, 180)
@@ -64,12 +63,12 @@ class VideoCanvas(Gtk.EventBox):
         self._overlay_area = Gtk.DrawingArea()
         self._overlay_area.set_hexpand(True)
         self._overlay_area.set_vexpand(True)
+        self._overlay_area.set_app_paintable(True)
         self._overlay_area.connect("draw", self._draw)
 
         if self._gl_enabled:
             self._overlay.add(self._gl_area)
             self._overlay.add_overlay(self._overlay_area)
-            self._overlay.set_overlay_pass_through(self._overlay_area, True)
         else:
             self._overlay.add(self._overlay_area)
         self.add(self._overlay)
@@ -147,13 +146,18 @@ class VideoCanvas(Gtk.EventBox):
         self.connect("destroy", self._cleanup)
         self.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK |
                         Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK |
-                        Gdk.EventMask.POINTER_MOTION_MASK)
+                        Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.BUTTON_MOTION_MASK)
         self.connect('scroll-event', self._scroll_view)
         self.connect('button-press-event', self._pan_press)
         self.connect('motion-notify-event', self._pan_motion)
         self.connect('button-release-event', self._pan_release)
         self.set_can_focus(True)
         self._timer_id = GLib.timeout_add(100, self._tick)
+
+    def add_events(self, events):
+        super().add_events(events)
+        if hasattr(self, '_overlay_area') and self._overlay_area is not None:
+            self._overlay_area.add_events(events)
 
     @property
     def gl_ready(self):

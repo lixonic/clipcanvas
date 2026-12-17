@@ -654,10 +654,16 @@ class LayerTools:
             angle=-math.radians(item.get('rotation',0));dx=event.x-x-width/2;dy=event.y-y-height/2
             px=dx*math.cos(angle)-dy*math.sin(angle);py=dx*math.sin(angle)+dy*math.cos(angle)
             if abs(px)<=width/2 and abs(py)<=height/2:
-                if w.canvas.composited:
-                    at=w.playhead;w.canvas.stop();w.preview_key=None;w.canvas.composited=False;w.show_selected_still();w.seek(at,source=True)
-                w.canvas.pause();w.select('layers',index,seek=False);w.media_stack.set_visible_child_name('Layers')
-                self.drag={'index':index,'x':event.x,'y':event.y,'start_x':item['x'],'start_y':item['y'],'width':rect[2],'height':rect[3],'saved':False}
+                w.cancel_scrub()
+                use_realtime=bool(w.canvas.realtime and not w.preview_key)
+                if use_realtime:
+                    w.canvas.pause();w.update_play_button(False)
+                elif w.canvas.composited:
+                    at=w.playhead;w.canvas.stop();w.preview_key=None;w.canvas.composited=False;w.seek(at,source=True)
+                else:
+                    w.canvas.pause()
+                w.select('layers',index,seek=False);w.media_stack.set_visible_child_name('Layers')
+                self.drag={'index':index,'x':event.x,'y':event.y,'start_x':item['x'],'start_y':item['y'],'width':rect[2],'height':rect[3],'saved':False,'realtime':use_realtime}
                 w.canvas.queue_draw();return True
         return False
 
@@ -666,11 +672,21 @@ class LayerTools:
         w=self.owner;d=self.drag
         if not d['saved']:w.checkpoint();d['saved']=True
         item=w.project['layers'][d['index']];item['x']=max(0,min(1,d['start_x']+(event.x-d['x'])/d['width']));item['y']=max(0,min(1,d['start_y']+(event.y-d['y'])/d['height']))
-        w.preview_key=None;w.canvas.composited=False;w.canvas.queue_draw();return True
+        w.preview_key=None
+        if d.get('realtime') and w.canvas.realtime:
+            w.canvas.update_live_project(w.project)
+        else:
+            w.canvas.composited=False;w.canvas.queue_draw()
+        return True
 
     def canvas_release(self,event):
         if not self.drag:return False
-        d=self.drag;self.drag=None
+        w=self.owner;d=self.drag;self.drag=None
         if d['saved']:
-            at=self.owner.playhead;self.owner.changed();self.owner.seek(at)
+            if d.get('realtime') and w.canvas.realtime:
+                w.preview_key=None;w.refresh();w.canvas.update_live_project(w.project)
+            else:
+                at=w.playhead;w.changed();w.seek(at)
+        else:
+            w.canvas.queue_draw()
         return True

@@ -878,6 +878,7 @@ class RealtimePlayer:
         self._last_scene: gl_renderer.SceneSpec | None = None
         self._prime_timer: int = 0
         self._audio_dirty: bool = False
+        self._project_rev: int = 0
 
         if self.playing:
             scrub_cache.PLAYBACK_GATE.acquire()
@@ -972,6 +973,7 @@ class RealtimePlayer:
         self.rows = model.timeline(self.project)
         self.total = model.project_duration(self.project)
         self.last_position = max(0.0, min(self.last_position, max(0.0, self.total - 1.0 / max(1.0, self.project['fps']))))
+        self._project_rev += 1
         self._overlays.invalidate()
         if self._audio_fingerprint(self.project) != old_audio:
             if self.playing:
@@ -1262,6 +1264,7 @@ class RealtimePlayer:
                 tuple(ov.frame.frame_id for ov in overlays),
                 cairo_ov.frame.frame_id if cairo_ov else 0,
                 round(seconds, 4),
+                self._project_rev,
             ),
         )
         if base_a is not None or overlays or cairo_ov is not None:

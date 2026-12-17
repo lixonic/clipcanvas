@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.29.2 — 2026-12-17
+
+- Fix dragging and moving overlay images, overlay videos, and text layers on the preview canvas:
+  - Give `VideoCanvas` its own visible `GdkWindow` and route pointer/scroll events cleanly through its topmost transparent Cairo overlay so reparenting into the Portrait (`9:16`) workspace never leaves an intercepting `GdkWindow` above the `Gtk.EventBox` input window.
+  - Keep the Realtime GPU engine warm during canvas overlay drags (`update_live_project` with a monotonic project revision in `frame_token` + live selection outline) for flash-free 60 fps dragging of video, image, and text overlays.
+  - Fix CPU-fallback editing drags on watermark-repaired clips and image clips (`source_scrub_frame` now renders a clean base-only still instead of delegating to `scrub_frame` and flipping `composited = True` mid-drag, and cancels pending scrubs on press).
+
 ## 0.29.1 — 2026-12-16
 
 - Rename the default preview mode dropdown label from **Auto (Smart proxy)** to **Auto (GPU)** and clarify the preview mode tooltip and Project menu cache labels so the UI accurately reflects proxy-free OpenGL realtime playback (with CPU-fallback proxy caching only for non-GPU/specialty-filter fallback).
