@@ -4,11 +4,17 @@
 
 Fast and powerful video editing for Linux. Free, open source, and always yours.
 
-ClipCanvas has the editing tools you need — color grading, transitions, multi-lane audio, speech noise removal, watermark Magic Fill, word-highlighted captions with Malayalam support, and exports in landscape, portrait, or square — in a lightweight ~5 MB native GTK app that plays 4K in realtime on the GPU, with no proxies, buffering, or watermarks.
+ClipCanvas has the editing tools you need — color grading, transitions, multi-lane audio, speech noise removal, watermark Magic Fill, word-highlighted captions with Malayalam support, and an **automatic full-height Portrait (`9:16`) workspace** for Reels & Shorts — in a lightweight ~5 MB native GTK app that plays 4K in realtime on the GPU, with no proxies, buffering, or watermarks.
 
 Because it's open source, you can clone the repository and add, remove, or modify any feature to fit your workflow.
 
 ![ClipCanvas landscape workspace on a 1920×1080 project, with Auto (GPU) preview, transitions, fades, an audio lane, and a highlighted caption](docs/images/workspace-landscape-0.29.1.png)
+
+### Built for Vertical Video Too — Automatic Portrait (`9:16`) Workspace
+
+Most desktop editors squeeze `9:16` footage into a narrow pillarboxed strip at the top of a widescreen layout. ClipCanvas automatically flips into a **full-height Portrait workspace** whenever you start or reopen a `9:16` Reel or Short — giving your vertical canvas the entire height of the window on the right while stacking the media library, controls, and timeline cleanly on the left (and switching back automatically for `16:9`).
+
+![ClipCanvas portrait workspace on a 1080×1920 reel, with Auto (GPU) preview, the media library, a spoken-word caption, and the timeline](docs/images/workspace-portrait-0.29.1.png)
 
 ## Installation
 
@@ -32,17 +38,11 @@ To uninstall later, use your app manager or run `sudo apt remove clipcanvas`. Yo
 
 ClipCanvas uses standard cross-distro Linux libraries (Python 3.10+, GTK 3, PyGObject, PyCairo, Pillow, GStreamer 1.0, and FFmpeg) and runs directly from the repository — see [Run or Build from Source](#run-or-build-from-source) below.
 
-### Dedicated Portrait (9:16) Reels & Shorts Workspace
-
-New and reopened `9:16` projects automatically switch to the full-height Portrait workspace:
-
-![ClipCanvas portrait workspace on a 1080×1920 reel, with Auto (GPU) preview, the media library, a spoken-word caption, and the timeline](docs/images/workspace-portrait-0.29.1.png)
-
 ---
 
 ## Key Features
 
-- **Flexible timeline & media library:** Landscape (`16:9`), portrait (`9:16`), and square (`1:1`) canvases with automatic source FPS. Mix videos, images (with optional slow zoom), and solid color cards; drag to reorder, trim edges, snap, split (`S`), and batch-edit multi-selected items.
+- **Adaptive landscape & Portrait (`9:16`) workspaces:** Edit `16:9`, `9:16`, and `1:1` projects with automatic source FPS. `9:16` Reels and Shorts automatically open in a dedicated full-height side-by-side Portrait layout (switchable anytime under **Workspace**). Mix videos, images (with optional slow zoom), and solid color cards; drag to reorder, trim edges, snap, split (`S`), and batch-edit multi-selected items.
 - **Picture, crop & color grading:** Click the preview to pan and zoom/crop (`100–400%`) directly with the mouse, rotate/flip, add picture fades, desaturate, or apply cinematic color presets and exposure/tone/saturation adjustments. Includes multi-pass visible Gemini sparkle watermark removal for 720p/1080p footage.
 - **Manual watermark repair:** Right-click a video clip and choose **Mark watermark region…**. Draw a box around a stationary mark, compare the repaired frame, then apply it to the clip. Split the clip first for a mark visible during only part of a shot.
 - **Transitions & visual layers:** 9 illustrated transitions (including **Apply to all clips**), plus text titles, logos/images, and video overlays with entry/exit animations, opacity, stacking controls, and attached sound cues.
