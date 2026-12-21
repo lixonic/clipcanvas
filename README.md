@@ -16,6 +16,12 @@ Most desktop editors squeeze `9:16` footage into a narrow pillarboxed strip at t
 
 ![ClipCanvas portrait workspace on a 1080×1920 reel, with Auto (GPU) preview, the media library, a spoken-word caption, and the timeline](docs/images/workspace-portrait-0.29.1.png)
 
+## Download media
+
+In **Media**, click **Download media** and paste a public post, video page or direct file URL. Choose **Check resolutions** to see available sizes, keep **Best available**, or select **Audio only**. Choose a folder and click **Download and import**. Keep the saved file in place while the project uses it.
+
+ClipCanvas bundles [yt-dlp](https://github.com/yt-dlp/yt-dlp) for public links. Availability and quality vary by site. Some posts require login or restrict downloads.
+
 ## Installation
 
 ### Ubuntu, Debian, Linux Mint & Pop!_OS (`.deb`)

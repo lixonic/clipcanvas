@@ -85,6 +85,15 @@ CSS = b'''
     padding: 6px 12px;
     border-bottom: 1px solid alpha(@theme_fg_color, 0.12);
 }
+.clipcanvas button.download-media {
+    background-image: none;
+    background-color: #1565c0;
+    border-color: #1258a6;
+    color: white;
+    text-shadow: none;
+}
+.clipcanvas button.download-media:hover { background-color: #1976d2; }
+.clipcanvas button.download-media:active { background-color: #114e94; }
 .clipcanvas .media-toolbar {
     padding: 8px 12px;
     border-bottom: 1px solid alpha(@theme_fg_color, 0.08);

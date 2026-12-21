@@ -9,6 +9,7 @@ decoupled low-latency audio master clock.
 from __future__ import annotations
 
 from collections import deque
+from functools import lru_cache
 import copy
 import logging
 import math
@@ -49,6 +50,14 @@ SEEK_FORWARD_WINDOW = 1.5
 OVERLAY_MAX_EDGE = 1920
 
 
+@lru_cache(maxsize=1)
+def _av1_decoder_available():
+    decoders = Gst.ElementFactory.list_get_elements(
+        Gst.ELEMENT_FACTORY_TYPE_DECODER, Gst.Rank.MARGINAL)
+    return bool(Gst.ElementFactory.list_filter(
+        decoders, Gst.Caps.from_string('video/x-av1'), Gst.PadDirection.SINK, False))
+
+
 def supports(project: dict) -> bool:
     """Return True when ``project`` can play natively on the GPU realtime engine."""
     if os.environ.get('CLIPCANVAS_REALTIME', '1') in ('0', 'false', 'False'):
@@ -68,6 +77,8 @@ def supports(project: dict) -> bool:
             if path:
                 try:
                     meta = engine.probe(path)
+                    if meta.get('video_codec') == 'av1' and not _av1_decoder_available():
+                        return False
                     if abs(float(meta.get('sample_aspect_ratio', 1) or 1) - 1.0) > 1e-3:
                         return False
                 except Exception:
@@ -80,6 +91,8 @@ def supports(project: dict) -> bool:
             if path:
                 try:
                     meta = engine.probe(path)
+                    if meta.get('video_codec') == 'av1' and not _av1_decoder_available():
+                        return False
                     if abs(float(meta.get('sample_aspect_ratio', 1) or 1) - 1.0) > 1e-3:
                         return False
                 except Exception:

@@ -1158,7 +1158,7 @@ class ClipCanvasWindow(Gtk.Window):
         self.media_heading=label('Your media','section')
         self.media_controls.pack_start(self.media_heading,False,False,0)
         self.media_imports=Gtk.FlowBox();self.media_imports.set_selection_mode(Gtk.SelectionMode.NONE)
-        self.media_imports.set_homogeneous(True);self.media_imports.set_min_children_per_line(1);self.media_imports.set_max_children_per_line(3)
+        self.media_imports.set_homogeneous(True);self.media_imports.set_min_children_per_line(1);self.media_imports.set_max_children_per_line(4)
         self.media_imports.set_row_spacing(6);self.media_imports.set_column_spacing(6)
         self.media_imports.get_style_context().add_class('media-imports')
         for control in (
@@ -1171,6 +1171,12 @@ class ClipCanvasWindow(Gtk.Window):
         self.media_search=Gtk.SearchEntry();self.media_search.set_placeholder_text('Search your media')
         self.media_search.set_width_chars(10)
         self.media_search.connect('search-changed',lambda _:self.refresh_assets())
+        from .download_ui import show_download
+        self.download_button=ui_theme.icon_button('folder-download-symbolic',lambda:show_download(self),
+            'Download video or audio from a URL',label='Download media',style='download-media')
+        self.media_imports.add(self.download_button)
+        self.download_button.get_parent().set_can_focus(False)
+        self.media_imports.connect('size-allocate', self.fit_media_buttons)
         self.media_filter_row.pack_start(self.media_search,True,True,0)
         self.media_tabs=Gtk.ComboBoxText()
         for key,title in [('all','All media'),('clips','Videos'),('audio','Audio'),('image','Images')]:self.media_tabs.append(key,title)
@@ -1809,6 +1815,16 @@ class ClipCanvasWindow(Gtk.Window):
             GLib.source_remove(self._workspace_restore_id)
             self._workspace_restore_id = 0
 
+    def fit_media_buttons(self, buttons, allocation):
+        # Keep the four actions balanced when the landscape sidebar narrows.
+        if not buttons.get_homogeneous():
+            return
+        width = max(child.get_preferred_width().natural_width for child in buttons.get_children())
+        columns = 4 if allocation.width >= 4 * width + 3 * buttons.get_column_spacing() else 2
+        if buttons.get_max_children_per_line() != columns:
+            buttons.set_max_children_per_line(columns)
+            GLib.idle_add(buttons.queue_resize)
+
     def set_workspace(self, mode):
         if mode == self.workspace_mode:
             self.workspace_items[mode].set_active(True)
@@ -1847,8 +1863,8 @@ class ClipCanvasWindow(Gtk.Window):
         self.media_hint.set_visible(not portrait)
         self.media_controls.set_orientation(Gtk.Orientation.HORIZONTAL if portrait else Gtk.Orientation.VERTICAL)
         self.media_imports.set_homogeneous(not portrait)
-        self.media_imports.set_min_children_per_line(3 if portrait else 1)
-        self.media_imports.set_max_children_per_line(3)
+        self.media_imports.set_max_children_per_line(4)
+        self.media_imports.set_min_children_per_line(4 if portrait else 1)
         self.media_imports.set_hexpand(not portrait)
         self.canvas.set_size_request(220 if portrait else 320, 200)
         viewer_ctx = self.viewer.get_style_context()
