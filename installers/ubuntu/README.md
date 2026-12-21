@@ -1,14 +1,11 @@
 # Ubuntu / Debian installers
 
-`clipcanvas_0.29.2_all.deb` is the current native Linux (`.deb`) release. It fixes
-dragging and moving overlay images, overlay videos, and text layers on the preview
-canvas in both Portrait (`9:16`) and Landscape workspaces (including live GPU overlay
-dragging and watermark-repaired CPU-fallback clips).
+`clipcanvas_0.30.0_all.deb` adds built-in video and audio downloads, resolution selection, a responsive media dock and an AV1 preview fallback.
 
 Download the `.deb` and `SHA256SUMS.txt`; on GitHub choose **Download raw file**.
 
 ```sh
-sudo apt install ./clipcanvas_0.29.2_all.deb
+sudo apt install ./clipcanvas_0.30.0_all.deb
 ```
 
 Save and reopen an already-running ClipCanvas session after upgrading. Installation

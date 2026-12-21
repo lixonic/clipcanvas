@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.30.0 — 2026-12-21
+
+- Download public video and audio into the media library using the bundled yt-dlp extractor. Choose a resolution when the source provides options.
+- Keep all four media actions together as the workspace changes width.
+- Use FFmpeg preview for AV1 clips when GStreamer has no AV1 decoder.
+
 ## 0.29.2 — 2026-12-17
 
 - Fix dragging and moving overlay images, overlay videos, and text layers on the preview canvas:
