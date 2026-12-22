@@ -49,8 +49,13 @@ class DesktopWorkflowTests(unittest.TestCase):
                 self.pump(lambda:w.layer_tools.speech_cancel is None)
                 self.assertFalse(w.project['captions'])
                 path=self.fixtures.root/'cache-test.clip'
-                model.save_project(w.project,path)
-                w.open_project(str(path))
+                w.project_path=str(path)
+                previous=w.project
+                with mock.patch.object(Gtk.MessageDialog,'run',side_effect=AssertionError('Unexpected prompt during save or reopen')):
+                    self.assertTrue(w.save())
+                    w.open_project(str(path))
+                self.assertIsNot(w.project,previous)
+                self.assertEqual(w.project['transcripts'],previous['transcripts'])
                 with mock.patch.object(transcript_ui,'review') as review:
                     transcript_ui.edit_transcript(w,0)
                     self.assertEqual(review.call_args.args[2]['captions'][0]['text'],cue['text'])
