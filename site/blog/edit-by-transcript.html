@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cut false starts and long pauses in ClipCanvas 0.32.0</title>
+  <meta name="description" content="Select words to cut a video, preview several edits together and shorten pauses with two local editing tools for Linux.">
+  <link rel="canonical" href="https://lixonic.github.io/clipcanvas/blog/edit-by-transcript.html">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Cut false starts and long pauses in ClipCanvas">
+  <meta property="og:image" content="https://lixonic.github.io/clipcanvas/assets/transcript.png">
+  <link rel="icon" href="../assets/clipcanvas.svg">
+  <link rel="stylesheet" href="../styles.css">
+  <style>
+    main {width:min(94%, 1040px); margin:auto; padding:32px 0 80px}
+    article, header {max-width:740px; margin:auto; padding:0 12px}
+    header {display:flex; align-items:center; justify-content:space-between; margin-bottom:clamp(36px,6vw,76px)}
+    header a {display:flex; gap:10px; align-items:center; font-weight:700}
+    time, figcaption {color:var(--text-secondary); font-size:14px}
+    h1 {font-size:clamp(36px,6vw,64px); line-height:1.06; letter-spacing:-.04em; margin:14px 0 24px}
+    h2 {font-size:clamp(24px,4vw,32px); margin:38px 0 12px; line-height:1.2}
+    p {font-size:18px; line-height:1.65; color:var(--text-secondary); margin:14px 0}
+    strong {color:var(--text)}
+    article a, header a:last-child {color:var(--mint); text-decoration:underline; text-underline-offset:4px}
+    figure {margin:24px auto 32px; text-align:center}
+    img {max-width:100%; height:auto; margin:auto}
+    .wide {width:min(94vw,1040px); position:relative; left:50%; transform:translateX(-50%)}
+    figcaption {padding:0 16px}
+    .release {color:var(--mint); font-size:14px; font-weight:700; letter-spacing:.06em}
+  </style>
+</head>
+<body>
+  <main>
+    <header><a href="../"><img src="../assets/clipcanvas.svg" width="36" height="36" alt="">ClipCanvas</a><a href="../#install">Download for Linux</a></header>
+    <article>
+      <span class="release">CLIPCANVAS 0.32.0</span> &nbsp; <time datetime="2026-12-22">22 December 2026</time>
+      <h1>Cut false starts and long pauses</h1>
+      <p>“Wait, let me start again.” You know exactly what to cut. Finding those five words on a waveform can take longer than saying them.</p>
+      <h2>Cut the words you can see</h2>
+      <p>Right-click a video clip and choose <strong>Tools → Edit via Transcript</strong>. Select a sentence, click <strong>Add cut</strong> and repeat. Choose <strong>Preview all</strong> to hear how the remaining lines flow together. Restore any passage that sounds better left in.</p>
+      <figure class="wide">
+        <a href="../assets/transcript.png"><img src="../assets/transcript.png" alt="ClipCanvas transcript editor with two crossed-out lines and a Restore button beside each cut."></a>
+        <figcaption>In this demo, two cuts take a 27-second clip down to 21.6 seconds.</figcaption>
+      </figure>
+      <p>Save your project to reuse the transcript after trims, splits and speed changes. Recognition runs locally after the first model download, including for Malayalam. You can hide captions and still edit by word.</p>
+      <h2>Keep the pauses that matter</h2>
+      <p>For a fresh recording, start with <strong>Tools → Remove pauses</strong> before adding captions or music. Try <strong>Natural</strong>, listen at each marker and uncheck any pause you want to keep. This tool leaves existing captions, overlays and soundtracks at their original times.</p>
+      <figure>
+        <a href="../assets/pauses.png"><img src="../assets/pauses.png" alt="Remove pauses dialog with four orange markers and individual preview buttons."></a>
+        <figcaption>Four suggested trims shorten the sample by 2.56 seconds.</figcaption>
+      </figure>
+      <p>Each tool applies its cuts in one step. Press <strong>Ctrl+Z</strong> to undo the whole batch.</p>
+      <p><a href="../#install">Get ClipCanvas 0.32.0 for Linux →</a></p>
+    </article>
+  </main>
+</body>
+</html>

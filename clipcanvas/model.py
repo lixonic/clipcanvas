@@ -342,6 +342,11 @@ def validate_project(project, check_files=True, require_clips=False):
     """Raise ValueError with a readable explanation; return True on success."""
     if not isinstance(project, dict) or project.get("version") != PROJECT_VERSION:
         raise ValueError(f"This is not a supported ClipCanvas project (version {PROJECT_VERSION}).")
+    cache = project.get('transcripts', {})
+    if not isinstance(cache, dict) or any(not isinstance(v,str) for v in cache.values()):
+        raise ValueError('Invalid saved transcripts.')
+    if not isinstance(project.get('show_captions', True), bool):
+        raise ValueError('Invalid caption visibility.')
     for key in ("width", "height"):
         value = project.get(key)
         _number(value, f"Canvas {key}", 64, 8192)
@@ -534,6 +539,8 @@ def save_project(project, path):
             stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
+        if os.path.getsize(temporary) > 10 * 1024 * 1024:
+            raise ValueError('Project exceeds the 10 MB limit. Clear saved transcripts in Captions and retry.')
         os.replace(temporary, target)
     finally:
         if os.path.exists(temporary):

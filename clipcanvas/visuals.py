@@ -489,6 +489,8 @@ def caption_item(project, text, cue=None):
 
 
 def active_captions(project, seconds):
+    if not project.get('show_captions', True):
+        return []
     return [cue for cue in project.get('captions', [])
             if float(cue['start']) <= seconds < float(cue['end'])]
 

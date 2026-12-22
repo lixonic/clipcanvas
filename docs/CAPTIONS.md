@@ -182,3 +182,13 @@ It produced six Malayalam cues through 14.98 seconds without replacement
 characters. Recognition took 103 seconds on the test machine's CPU. This checks
 language, text integrity and end coverage; it is not a word-accuracy benchmark.
 Review generated words and timings before sharing.
+
+## Reuse a transcript
+
+Right-click a timeline video and choose **Tools → Edit via Transcript**. The first scan reads the full source, including trimmed footage. Save the project after recognition finishes, even if you close the editor without applying a cut. The project includes recognized words and timings, including speech outside the current edit. It does not embed the recording or speech model.
+
+Choose **Continue in background** to keep editing while recognition runs. You can cancel in the progress window. Once it finishes, reopen **Edit via Transcript** or use **Generate captions**. Background completion stores speech without replacing captions.
+
+Original-video caption generation reuses saved speech across trims, splits, speed changes and repeated uses of a source. Full mixes and timelines with overlapping transitions use the composed audio instead. Changing the model, language or source may require another scan. Use **Tools → Regenerate transcript** for a fresh scan. Corrected caption text and the original recognized words are separate. Applying a transcript edit can replace captions in the selected clip.
+
+Turn off **Show captions on video** in Captions to hide text in preview and export while keeping it editable and available for SRT export. Before sharing a project, use **Captions → Caption settings → Clear saved transcripts on Apply** if the original transcript should stay private. Save again after clearing. Visible caption text is retained.

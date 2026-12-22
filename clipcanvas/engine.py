@@ -892,7 +892,7 @@ def _visual_graph(project, args, filters, video, width, height, fps, total, scra
     we = float(total) if window_end is None else min(float(total), float(window_end))
     layers = [item for item in project.get('layers', [])
               if item['start'] < we and item['end'] > ws and float(item.get('_suppress_until', 0)) < we]
-    active_captions = [c for c in project.get('captions', []) if c['start'] < we and c['end'] > ws]
+    active_captions = [c for c in project.get('captions', []) if c['start'] < we and c['end'] > ws] if project.get('show_captions', True) else []
     if not layers and not active_captions:
         return video
     if scratch is None:

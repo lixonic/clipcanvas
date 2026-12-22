@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.32.0 — 2026-12-22
+
+- Right-click a video and choose **Tools → Remove pauses** to preview and adjust silence cuts with Natural, Tight or Aggressive pacing.
+- Use **Tools → Edit via Transcript** to mark multiple passages, preview them together and update the video and captions with one Undo step.
+- Save source transcripts with the project for reuse after splits, trims and speed changes. Run transcription in the background, regenerate on demand or hide captions in preview and export.
+
 ## 0.30.0 — 2026-12-21
 
 - Download public video and audio into the media library using the bundled yt-dlp extractor. Choose a resolution when the source provides options.

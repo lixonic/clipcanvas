@@ -6,7 +6,7 @@ Fast and powerful video editing for Linux. Free, open source, and always yours.
 
 ClipCanvas has the editing tools you need — color grading, transitions, multi-lane audio, speech noise removal, watermark Magic Fill, word-highlighted captions with Malayalam support, and an **automatic full-height Portrait (`9:16`) workspace** for Reels & Shorts — in a native GTK app that plays 4K in realtime on the GPU, with no proxies, buffering, or watermarks.
 
-**New in 0.30.0 · [Download media](#download-media)** lets you bring video or audio from a public link straight into the editor. The Linux `.deb` grew from **7.11 MB** in 0.29.2 to **10.22 MB** (+3.11 MB) with the downloader included.
+**New in 0.32.0** · [Remove pauses and edit video by selecting words](https://lixonic.github.io/clipcanvas/blog/edit-by-transcript.html). Right-click a video clip and open **Tools** to preview several cuts at once. Save the project to reuse local transcripts, including Malayalam, across sessions.
 
 Because it's open source, you can clone the repository and add, remove, or modify any feature to fit your workflow.
 
@@ -28,12 +28,12 @@ ClipCanvas bundles [yt-dlp](https://github.com/yt-dlp/yt-dlp) for public links f
 
 ### Ubuntu, Debian, Linux Mint & Pop!_OS (`.deb`)
 
-1. Download [`clipcanvas_0.30.0_all.deb`](installers/ubuntu/clipcanvas_0.30.0_all.deb) ([SHA-256 checksum](installers/ubuntu/SHA256SUMS.txt)) — on GitHub, click **Download raw file**.
+1. Download [`clipcanvas_0.32.0_all.deb`](installers/ubuntu/clipcanvas_0.32.0_all.deb) ([SHA-256 checksum](installers/ubuntu/SHA256SUMS.txt)) — on GitHub, click **Download raw file**.
    *(Recent CI builds are also available under [GitHub Actions artifacts](https://github.com/lixonic/clipcanvas/actions) for 14 days.)*
 2. Double-click the `.deb` file in your software installer, or run:
 
    ```sh
-   sudo apt install ./clipcanvas_0.30.0_all.deb
+   sudo apt install ./clipcanvas_0.32.0_all.deb
    ```
 
 3. Launch **ClipCanvas** from your applications menu (or run `clipcanvas`).

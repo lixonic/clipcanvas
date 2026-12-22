@@ -2580,12 +2580,20 @@ class ClipCanvasWindow(Gtk.Window):
         sound_items=self.selected_sound_items();count=len(sound_items)
         if kind=='clips':
             videos=[clip for _,_,clip in self.selected_picture_items() if not model.is_still(clip)]
+            if videos or not still:tools=group('Tools')
+            if not still:
+                from .smart_cut_ui import review
+                from .transcript_ui import edit_transcript
+                action(tools,'Edit via Transcript…',lambda:edit_transcript(self,index))
+                action(tools,'Regenerate transcript…',lambda:edit_transcript(self,index,force=True))
+                action(tools,'Remove pauses…',lambda:review(self,index))
             if videos:
+                if not still:tools.append(Gtk.SeparatorMenuItem())
                 title='Remove watermark' if len(videos)==1 else f'Remove watermark from selected clips ({len(videos)})'
-                action(menu,title,self.remove_watermarks)
+                action(tools,title,self.remove_watermarks)
             if not still:
                 from .watermark_ui import edit_region
-                action(menu, 'Mark watermark region…', lambda: edit_region(self, index))
+                action(tools,'Mark watermark region…',lambda:edit_region(self,index))
             picture=group('Picture')
             picture_items=self.selected_picture_items();picture_count=len(picture_items)
             action(picture,'Picture…',lambda:self.open_properties('Picture'))
@@ -3695,6 +3703,9 @@ class ClipCanvasWindow(Gtk.Window):
         self.cleanup();Gtk.main_quit();return False
 
     def cleanup(self):
+        if getattr(self.layer_tools,'speech_cancel',None) is not None:
+            self.layer_tools.speech_cancel.set()
+            self.layer_tools.speech_dialog.destroy()
         self.cancel_workspace_restore()
         self._asset_cancel.set()
         self.layer_tools.stop_sound_preview()

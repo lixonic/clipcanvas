@@ -109,6 +109,10 @@ class LayerTools:
         self.caption_model_hint.get_style_context().add_class('small')
         self.caption_gen_row.pack_start(self.caption_model_hint,True,True,0)
         self.captions_toolbar.pack_start(self.caption_gen_row,False,False,0)
+        self.show_captions=Gtk.CheckButton(label='Show captions on video')
+        self.show_captions.set_active(True)
+        self.show_captions.connect('toggled',self.visibility_changed)
+        self.captions_toolbar.pack_start(self.show_captions,False,False,0)
         self.caption_tools_row=row_box(True,6)
         self.caption_edit_group=row_box(False,6)
         self.add_caption_button=ui_theme.icon_button('list-add-symbolic',self.add_caption,'Add a caption at the playhead',label='Add caption')
@@ -165,7 +169,20 @@ class LayerTools:
         self.captions_hint.set_visible(not portrait)
         self.refresh()
 
+    def visibility_changed(self,button):
+        w=self.owner
+        if button.get_active()==w.project.get('show_captions',True):return
+        if w.busy:
+            button.set_active(w.project.get('show_captions',True))
+            return
+        at=w.playhead
+        w.checkpoint()
+        w.project['show_captions']=button.get_active()
+        w.changed()
+        w.seek(at)
+
     def refresh(self):
+        self.show_captions.set_active(self.owner.project.get('show_captions',True))
         portrait=self._portrait
         for kind,listing in [('layers',self.layers_list),('captions',self.captions_list)]:
             for child in listing.get_children():listing.remove(child)
@@ -584,6 +601,9 @@ class LayerTools:
             download.set_text('Model installed and ready.' if status['ready'] else f'First download: about {status["download_mb"]} MB for the model, plus speech libraries.')
         choice.connect('changed',model_status);model_status();content.pack_start(download,False,False,0)
         language=Gtk.Entry();language.set_placeholder_text('Language code · leave empty to detect');language.set_tooltip_text('Examples: en, hi, ml, ta, ar. Empty detects the language.');language.set_text(settings['language'] or '');content.pack_start(language,False,False,0)
+        clear=Gtk.CheckButton(label='Clear saved transcripts on Apply (keep captions)')
+        clear.set_sensitive(bool(w.project.get('transcripts')))
+        content.pack_start(clear,False,False,0)
         message=caption('Malayalam uses its dedicated speech model. Apply saves settings for the next Generate; existing captions need regeneration.');content.pack_start(message,False,False,0)
         dialog.show_all()
         while dialog.run()==Gtk.ResponseType.OK:
@@ -593,6 +613,10 @@ class LayerTools:
             settings={'source':source.get_active_id(),'model_name':captions.model_for_language(choice.get_active_id(),value),'language':value}
             try:w.preferences.set('caption_generation',settings)
             except OSError as error:message.set_text('Could not save caption settings: '+str(error));continue
+            if clear.get_active():
+                w.checkpoint()
+                w.project.pop('transcripts',None)
+                w.update_title()
             self.sync_caption_language()
             w.set_status('Caption settings saved. Click Generate captions to start.');break
         dialog.destroy()
@@ -600,39 +624,91 @@ class LayerTools:
     def generate(self):
         self.generate_job(**self.generation_settings())
 
-    def generate_job(self,source='video',model_name='small',language=None,runtime_dir=None):
+    def generate_job(self,source='video',model_name='small',language=None,runtime_dir=None,on_result=None,clip_index=None,force=False):
         from . import captions
         w=self.owner
         if w.busy:return
+        if getattr(self,'speech_cancel',None) is not None:
+            self.speech_dialog.present()
+            return
         if not w.project['clips']:w.set_status('Add videos before generating captions.');return
         model_name=captions.model_for_language(model_name,language)
         snapshot=copy.deepcopy(w.project);w.canvas.pause();w.set_busy(True);w.cancel_event=threading.Event()
+        from . import transcript_cache
+        indices = [clip_index] if clip_index is not None else [
+            i for i,c in enumerate(snapshot['clips']) if not model.is_still(c)]
+        reusable = source=='video' and indices and (clip_index is not None or
+                   not any(row['overlap'] for row in model.timeline(snapshot)))
         if w.project_path:snapshot['_project_path']=w.project_path
         progress_dialog=Gtk.Dialog(title='Generating captions',transient_for=w,modal=True);progress_dialog.add_button('Cancel',Gtk.ResponseType.CANCEL)
         model_title='Turbo' if model_name=='large-v3-turbo' else model_name.title()
         content=progress_dialog.get_content_area();content.set_border_width(18);info=caption('Preparing speech recognition with '+model_title+'…');content.pack_start(info,False,False,0)
         bar=Gtk.ProgressBar();content.pack_start(bar,False,False,12)
-        progress_dialog.connect('response',lambda *_:w.cancel_event.set());progress_dialog.connect('delete-event',lambda *_:(w.cancel_event.set() or True));progress_dialog.show_all()
-        cancel=w.cancel_event;audio=w.temp/'speech-input.wav';active={'value':True}
+        self.speech_dialog=progress_dialog
+        self.speech_cancel=cancel=w.cancel_event
+        audio=w.temp/'speech-input.wav'
+        active={'value':True,'background':False}
+        if reusable:
+            background=Gtk.Button(label='Continue in background')
+            background.set_tooltip_text('Keep editing. When ready, reopen the transcript or generate captions to use saved speech.')
+            def detach(button):
+                active['background']=True
+                button.hide()
+                progress_dialog.set_modal(False)
+                progress_dialog.set_title('Saving source transcripts')
+                w.cancel_event=None
+                w.set_busy(False)
+            background.connect('clicked',detach)
+            content.pack_start(background,False,False,0)
+        progress_dialog.connect('response',lambda *_:cancel.set())
+        progress_dialog.connect('delete-event',lambda *_:(cancel.set() or True))
+        progress_dialog.show_all()
         def update(value,message):
             if not active['value']:return False
             info.set_text(message);bar.set_fraction(max(0,min(1,value)));return False
         def progress(value,message):GLib.idle_add(update,value,message)
         def finish(result,error):
-            active['value']=False;progress_dialog.destroy();w.set_busy(False);w.cancel_event=None;audio.unlink(missing_ok=True)
+            active['value']=False
+            progress_dialog.destroy()
+            self.speech_cancel=self.speech_dialog=None
+            audio.unlink(missing_ok=True)
             if w.closed:return False
+            if not active['background']:
+                w.set_busy(False)
+                w.cancel_event=None
+            elif not {snapshot['clips'][i]['id'] for i in indices}.intersection(c['id'] for c in w.project['clips']):
+                w.set_status('Original clips are no longer in this project. Transcript discarded.')
+                return False
             if error or cancel.is_set():
                 if cancel.is_set():w.set_status('Caption generation cancelled. Existing captions are unchanged.')
                 else:w.error(str(error))
             else:
+                updates=result.pop('updates',{})
+                if updates:
+                    w.project.setdefault('transcripts',{}).update(updates)
+                    w.update_title()
+                if active['background']:
+                    w.set_status('Transcript ready. Save the project to keep it. Open Edit via Transcript or Generate captions to use it.' if updates or result['captions'] else 'No speech found.')
+                    return False
+                if on_result is not None:
+                    on_result(result)
+                    return False
                 if self.replace_captions(result['captions'],language=result.get('language')):
                     w.set_status(f'Generated {len(result["captions"])} captions · language {result.get("language","auto")}. Select a caption to correct it.' if result['captions'] else 'No speech was detected. Try the full mix or another language/model.')
             return False
         def work():
             try:
-                captions.setup_transcription(runtime_dir=runtime_dir,model=model_name,progress=lambda v,m:progress(v*.35,m),cancel=cancel)
-                engine.render_audio(snapshot,audio,source=source,progress=lambda v,m:progress(.35+v*.15,m),cancel=cancel)
-                result=captions.generate_from_audio(audio,runtime_dir=runtime_dir,model=model_name,language=language,progress=lambda v,m:progress(.5+v*.5,m),cancel=cancel);error=None
+                def recognize(data,n,total):
+                    def report(fraction,message):
+                        progress((n+fraction)/total,message)
+                    captions.setup_transcription(runtime_dir=runtime_dir,model=model_name,progress=lambda v,m:report(v*.35,m),cancel=cancel)
+                    engine.render_audio(data,audio,source=source,progress=lambda v,m:report(.35+v*.15,m),cancel=cancel)
+                    return captions.generate_from_audio(audio,runtime_dir=runtime_dir,model=model_name,language=language,progress=lambda v,m:report(.5+v*.5,m),cancel=cancel)
+                if reusable:
+                    result=transcript_cache.generate(snapshot,indices,language,model_name,recognize,cancel,force)
+                else:
+                    result=recognize(snapshot,0,1)
+                error=None
             except Exception as e:result=None;error=e
             GLib.idle_add(finish,result,error)
         w.pool.submit(work)

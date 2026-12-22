@@ -30,6 +30,88 @@ def menu_items(menu):
 
 @unittest.skipUnless(Gtk.init_check()[0], 'A desktop display is required')
 class DesktopWorkflowTests(unittest.TestCase):
+    def test_background_transcript_reopens_without_model(self):
+        from clipcanvas import captions, transcript_ui
+        w=ClipCanvasWindow(recovery_dir=self.fixtures.root/'cache-recovery')
+        try:
+            w.start_project(320,180)
+            w.project['clips']=[model.new_clip(self.fixtures.root/'landscape.mp4')]
+            w.changed()
+            cue=model.new_caption('നമസ്കാരം',.1,1.)
+            cue['word_timings']=[dict(text=cue['text'],start=0,end=1)]
+            w.layer_tools.caption_language.set_active_id('ml')
+            with mock.patch.object(captions,'setup_transcription'), mock.patch.object(
+                    captions,'generate_from_audio',return_value={'language':'ml','captions':[cue]}) as recognize:
+                w.layer_tools.generate()
+                content=w.layer_tools.speech_dialog.get_content_area()
+                next(b for b in content.get_children() if isinstance(b,Gtk.Button)).clicked()
+                self.assertFalse(w.busy)
+                self.pump(lambda:w.layer_tools.speech_cancel is None)
+                self.assertFalse(w.project['captions'])
+                path=self.fixtures.root/'cache-test.clip'
+                model.save_project(w.project,path)
+                w.open_project(str(path))
+                with mock.patch.object(transcript_ui,'review') as review:
+                    transcript_ui.edit_transcript(w,0)
+                    self.assertEqual(review.call_args.args[2]['captions'][0]['text'],cue['text'])
+                w.layer_tools.generate()
+                self.pump(lambda:not w.busy)
+                recognize.assert_called_once()
+                self.assertEqual(w.project['captions'][0]['text'],cue['text'])
+                w.layer_tools.show_captions.set_active(False)
+                self.assertFalse(w.project['show_captions'])
+                w.undo()
+                self.assertTrue(w.layer_tools.show_captions.get_active())
+        finally:
+            w.cleanup();w.destroy()
+
+    def test_transcript_preview_apply_and_undo(self):
+        from clipcanvas import transcript_ui
+        w=ClipCanvasWindow(recovery_dir=self.fixtures.root/'transcript-recovery')
+        def walk(widget):
+            yield widget
+            if isinstance(widget,Gtk.Container):
+                for child in widget.get_children():
+                    yield from walk(child)
+        try:
+            w.start_project(320,180)
+            w.project['clips']=[model.new_clip(self.fixtures.root/'landscape.mp4')]
+            cue=model.new_caption('one two three',.1,1.)
+            cue['word_timings']=[dict(text=t,start=i/3,end=(i+1)/3) for i,t in enumerate(cue['text'].split())]
+            w.project['captions']=[cue]
+            w.changed()
+            before=copy.deepcopy(w.project)
+            checked=[]
+            def choose():
+                dialog=next(d for d in Gtk.Window.list_toplevels() if isinstance(d,Gtk.Dialog) and d.get_title()=='Edit via Transcript')
+                widgets=list(walk(dialog))
+                buf=next(v for v in widgets if isinstance(v,Gtk.TextView)).get_buffer()
+                buf.select_range(buf.get_iter_at_offset(4),buf.get_iter_at_offset(7))
+                preview=next(b for b in widgets if isinstance(b,Gtk.Button) and b.get_label()=='Preview cut')
+                checked.append(preview.get_sensitive())
+                preview.clicked()
+                checked.append(w.project==before)
+                def button(label):
+                    return next(b for b in walk(dialog) if isinstance(b,Gtk.Button) and b.get_label()==label)
+                button('Add cut').clicked()
+                button('Restore').clicked()
+                for lo,hi in [(0,3),(8,13)]:
+                    buf.select_range(buf.get_iter_at_offset(lo),buf.get_iter_at_offset(hi))
+                    button('Add cut').clicked()
+                button('Preview all').clicked()
+                checked.append(w.project==before and button('Apply 2 cuts').get_sensitive())
+                dialog.response(Gtk.ResponseType.OK)
+                return False
+            GLib.timeout_add(150,choose)
+            transcript_ui.edit_transcript(w,0)
+            self.assertEqual(checked,[True,True,True])
+            self.assertEqual(w.project['captions'][0]['text'],'two')
+            self.assertEqual(len(w.project['clips']),3)
+            w.undo()
+            self.assertEqual(w.project,before)
+        finally:
+            w.cleanup();w.destroy()
+
     def test_container_timestamp_offset_and_pending_eos_frame_keep_media_time(self):
         from gi.repository import Gst
         from clipcanvas.player import VideoCanvas
@@ -2372,6 +2454,13 @@ class DesktopWorkflowTests(unittest.TestCase):
             w.select('clips',0,seek=False)
             w.select_modified('clips',1,Gdk.ModifierType.CONTROL_MASK)
             menu=w.context_menu('clips',1)
+            tools=next(i.get_submenu() for i in menu.get_children() if i.get_label()=="Tools")
+            labels=[i.get_label() for i in menu_items(tools)]
+            self.assertNotIn("Download media…",labels)
+            self.assertTrue(w.download_button.get_visible())
+            self.assertIn("Remove pauses…",labels)
+            self.assertIn("Edit via Transcript…",labels)
+            self.assertIn("Mark watermark region…",labels)
             command=next(i for i in menu_items(menu) if i.get_label()=='Remove watermark from selected clips (2)')
             self.assertTrue(command.get_sensitive())
             menu.popdown()

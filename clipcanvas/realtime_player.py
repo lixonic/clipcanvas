@@ -791,7 +791,7 @@ class _OverlayCache:
             'width': project['width'],
             'height': project['height'],
             'layers': layers,
-            'captions': project.get('captions', ()),
+            'captions': project.get('captions', ()) if project.get('show_captions', True) else (),
             'caption_style': project.get('caption_style', {}),
         }
 
@@ -802,7 +802,7 @@ class _OverlayCache:
         ]
         captions = [
             cue for cue in project.get('captions', ())
-            if cue['start'] <= seconds < cue['end']
+            if project.get('show_captions', True) and cue['start'] <= seconds < cue['end']
         ]
         if not layers and not captions:
             return None
