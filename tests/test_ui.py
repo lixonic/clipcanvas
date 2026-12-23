@@ -800,7 +800,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         pixbuf=GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB,False,8,320,180)
         pixbuf.fill(0xe61428ff)
         try:
-            for width,height in ((1920,1080),(1080,1920),(1080,1080)):
+            for width,height in ((1920,1080),(1080,1920),(1440,1080),(1080,1080)):
                 canvas.set_aspect(width,height);canvas.reset_view()
                 canvas.set_still(pixbuf)
                 fit_width, fit_height = canvas._view_rect()[2:]

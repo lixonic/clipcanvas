@@ -1,11 +1,11 @@
 # Ubuntu / Debian installers
 
-`clipcanvas_0.32.0_all.deb` adds pause removal, multi-cut transcript editing and reusable local transcripts.
+`clipcanvas_0.32.1_all.deb` replaces the square preset with a 1440 × 1080 (4:3) canvas.
 
 Download the `.deb` and `SHA256SUMS.txt`; on GitHub choose **Download raw file**.
 
 ```sh
-sudo apt install ./clipcanvas_0.32.0_all.deb
+sudo apt install ./clipcanvas_0.32.1_all.deb
 ```
 
 Save and reopen an already-running ClipCanvas session after upgrading. Installation

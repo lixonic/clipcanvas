@@ -277,7 +277,7 @@ Repeatable manual check:
    the full composed canvas and clears view pan while keeping the saved clip
    crop. Export at Fit and again after toolbar zoom/pan; framing, layers and
    sound must match between these exports.
-7. Repeat steps 1–6 for portrait (9:16) and square (1:1) projects, including
+7. Repeat steps 1–6 for portrait (9:16) and classic landscape (4:3) projects, including
    horizontal toolbar panning in the portrait project. Also check a source with
    a different ratio using both Fill canvas and Fit whole picture.
 

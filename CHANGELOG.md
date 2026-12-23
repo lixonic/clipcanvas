@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.32.1 — 2026-12-23
+
+- Choose **Classic video (4:3)** at 1440 × 1080 from the welcome screen or canvas selector. Existing square projects keep their dimensions.
+
 ## 0.32.0 — 2026-12-22
 
 - Right-click a video and choose **Tools → Remove pauses** to preview and adjust silence cuts with Natural, Tight or Aggressive pacing.

@@ -101,7 +101,7 @@ The following is our design specification. Dimensions are starting points for vi
 ### Canvas and playback
 
 - Remove the persistent right inspector. Give the remaining horizontal space to the composition.
-- Center the composition within a quiet background, preserving the selected 16:9, 9:16, or 1:1 shape.
+- Center the composition within a quiet background, preserving the selected 16:9, 9:16, or 4:3 shape.
 - Put play/pause and current/total time together directly beneath the canvas.
 - Put format and frame rate in a clearly labeled Project/Canvas control or a compact toolbar; menu values remain readable in every state.
 - Move technical progress and render status into the status area or a progress dialog. Only show it beside playback when it directly explains a wait.

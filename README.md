@@ -6,7 +6,7 @@ Fast and powerful video editing for Linux. Free, open source, and always yours.
 
 ClipCanvas has the editing tools you need — color grading, transitions, multi-lane audio, speech noise removal, watermark Magic Fill, word-highlighted captions with Malayalam support, and an **automatic full-height Portrait (`9:16`) workspace** for Reels & Shorts — in a native GTK app that plays 4K in realtime on the GPU, with no proxies, buffering, or watermarks.
 
-**New in 0.32.0** · [Remove pauses and edit video by selecting words](https://lixonic.github.io/clipcanvas/blog/edit-by-transcript.html). Right-click a video clip and open **Tools** to preview several cuts at once. Save the project to reuse local transcripts, including Malayalam, across sessions.
+**New in 0.32.1** · [Remove pauses and edit video by selecting words](https://lixonic.github.io/clipcanvas/blog/edit-by-transcript.html). Right-click a video clip and open **Tools** to preview several cuts at once. Save the project to reuse local transcripts, including Malayalam, across sessions.
 
 Because it's open source, you can clone the repository and add, remove, or modify any feature to fit your workflow.
 
@@ -28,12 +28,12 @@ ClipCanvas bundles [yt-dlp](https://github.com/yt-dlp/yt-dlp) for public links f
 
 ### Ubuntu, Debian, Linux Mint & Pop!_OS (`.deb`)
 
-1. Download [`clipcanvas_0.32.0_all.deb`](installers/ubuntu/clipcanvas_0.32.0_all.deb) ([SHA-256 checksum](installers/ubuntu/SHA256SUMS.txt)) — on GitHub, click **Download raw file**.
+1. Download [`clipcanvas_0.32.1_all.deb`](installers/ubuntu/clipcanvas_0.32.1_all.deb) ([SHA-256 checksum](installers/ubuntu/SHA256SUMS.txt)) — on GitHub, click **Download raw file**.
    *(Recent CI builds are also available under [GitHub Actions artifacts](https://github.com/lixonic/clipcanvas/actions) for 14 days.)*
 2. Double-click the `.deb` file in your software installer, or run:
 
    ```sh
-   sudo apt install ./clipcanvas_0.32.0_all.deb
+   sudo apt install ./clipcanvas_0.32.1_all.deb
    ```
 
 3. Launch **ClipCanvas** from your applications menu (or run `clipcanvas`).
@@ -50,7 +50,7 @@ ClipCanvas uses standard cross-distro Linux libraries (Python 3.10+, GTK 3, PyGO
 
 ## Key Features
 
-- **Adaptive landscape & Portrait (`9:16`) workspaces:** Edit `16:9`, `9:16`, and `1:1` projects with automatic source FPS. `9:16` Reels and Shorts automatically open in a dedicated full-height side-by-side Portrait layout (switchable anytime under **Workspace**). Mix videos, images (with optional slow zoom), and solid color cards; drag to reorder, trim edges, snap, split (`S`), and batch-edit multi-selected items.
+- **Adaptive landscape & Portrait (`9:16`) workspaces:** Edit `16:9`, `9:16`, and `4:3` projects with automatic source FPS. `9:16` Reels and Shorts automatically open in a dedicated full-height side-by-side Portrait layout (switchable anytime under **Workspace**). Mix videos, images (with optional slow zoom), and solid color cards; drag to reorder, trim edges, snap, split (`S`), and batch-edit multi-selected items.
 - **Picture, crop & color grading:** Click the preview to pan and zoom/crop (`100–400%`) directly with the mouse, rotate/flip, add picture fades, desaturate, or apply cinematic color presets and exposure/tone/saturation adjustments. Includes multi-pass visible Gemini sparkle watermark removal for 720p/1080p footage.
 - **Manual watermark repair:** Right-click a video clip and choose **Mark watermark region…**. Draw a box around a stationary mark, compare the repaired frame, then apply it to the clip. Split the clip first for a mark visible during only part of a shot.
 - **Transitions & visual layers:** 9 illustrated transitions (including **Apply to all clips**), plus text titles, logos/images, and video overlays with entry/exit animations, opacity, stacking controls, and attached sound cues.
@@ -64,7 +64,7 @@ ClipCanvas uses standard cross-distro Linux libraries (Python 3.10+, GTK 3, PyGO
 ## Quick Start
 
 1. **Choose a canvas & import media**
-   Select **16:9**, **9:16**, or **1:1** above the preview. Click **Add videos**, **Add images**, or **Add audio** in the sidebar, then click any thumbnail tile to append a copy to the timeline.
+   Select **16:9**, **9:16**, or **4:3** above the preview. Click **Add videos**, **Add images**, or **Add audio** in the sidebar, then click any thumbnail tile to append a copy to the timeline.
 2. **Arrange & trim clips**
    Drag clips to reorder them, drag clip edges to trim, or move the playhead and press **S** to split. Use **+ Card** to insert solid color scenes, or **Edit → Motion** on image clips for slow zoom.
 3. **Crop, color & clean up picture**

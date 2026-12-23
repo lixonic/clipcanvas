@@ -39,7 +39,7 @@ CSS = ui_theme.CSS
 FORMATS = [
     ('YouTube video', 'Landscape · 16:9', 1920, 1080),
     ('Instagram Reel', 'Portrait · 9:16', 1080, 1920),
-    ('Square video', 'Social post · 1:1', 1080, 1080),
+    ('Classic video', 'Landscape · 4:3', 1440, 1080),
     ('YouTube 4K', 'Landscape · 16:9', 3840, 2160),
     ('Vertical 4K', 'Portrait · 9:16', 2160, 3840),
 ]
@@ -1213,7 +1213,8 @@ class ClipCanvasWindow(Gtk.Window):
             cell.set_property('ellipsize', Pango.EllipsizeMode.END)
             cell.set_property('width-chars', 12)
         for title,desc,w,h in FORMATS:
-            ratio='16:9' if w>h else '9:16' if h>w else '1:1'
+            divisor=math.gcd(w,h)
+            ratio=f'{w//divisor}:{h//divisor}'
             self.format_combo.append(f'{w}x{h}',f'{ratio} · {title} · {w} × {h}')
         self.format_combo.set_active(0);self.format_combo.connect('changed',self.format_changed)
         self.canvas_toolbar.pack_start(self.format_combo,False,False,0)
